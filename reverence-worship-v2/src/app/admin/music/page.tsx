@@ -2,7 +2,6 @@ import { MusicClient } from "@/components/music-client";
 import { getUserPermissionSet, permissionSetHas, requirePageAccess } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { excludeSuperAdminUserWhere } from "@/lib/system-account-rules";
-import { parseProjectionOverlayPresets, PROJECTION_OVERLAY_PRESETS_SETTING_KEY } from "@/lib/projection-overlays";
 import { kigaliDateTimeInputValue } from "@/lib/calendar-date";
 
 function formatDate(date: Date) {
@@ -35,7 +34,7 @@ export default async function MusicPage() {
   const canManage = permissionSetHas(permissions, "music-ministry", "view");
   const canManageActionPlans = permissionSetHas(permissions, "music-ministry", "manage-action-plans");
 
-  const [playlists, songs, gallery, singers, serviceTeams, boardItems, youtubeVideos, featuredImages, actionPlans, overlayPresetSetting] = await Promise.all([
+  const [playlists, songs, gallery, singers, serviceTeams, boardItems, youtubeVideos, featuredImages, actionPlans] = await Promise.all([
     prisma.playlist.findMany({
       orderBy: { createdAt: "desc" },
       include: {
@@ -120,14 +119,12 @@ export default async function MusicPage() {
         tasks: { orderBy: [{ deadline: "asc" }, { createdAt: "asc" }] },
       },
     }) : Promise.resolve([]),
-    prisma.systemSetting.findUnique({ where: { key: PROJECTION_OVERLAY_PRESETS_SETTING_KEY }, select: { value: true } }),
   ]);
 
   return (
     <MusicClient
       canManage={canManage}
       canManageActionPlans={canManageActionPlans}
-      overlayPresets={parseProjectionOverlayPresets(overlayPresetSetting?.value)}
       playlists={playlists.map((playlist) => ({
         id: playlist.id,
         title: playlist.title,
