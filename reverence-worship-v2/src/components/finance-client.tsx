@@ -47,6 +47,7 @@ import {
   deleteFinanceActionPlanTask,
   deactivateSponsor,
   deleteSponsor,
+  deleteSponsorPayment,
   rejectExpense,
   voidExpense,
   deleteFinancePayment,
@@ -523,7 +524,7 @@ export function FinanceClient({
               setToDate={setEndDate}
             />
           ) : activeTab === "sponsors" ? (
-            <FinanceSponsorsTab currentYear={year} sponsors={sponsors} fromDate={startDate} toDate={endDate} setFromDate={setStartDate} setToDate={setEndDate} />
+            <FinanceSponsorsTab currentYear={year} sponsors={sponsors} fromDate={startDate} toDate={endDate} setFromDate={setStartDate} setToDate={setEndDate} canDeletePayments={permissions.deletePayments} />
           ) : activeTab === "expenses" ? (
             <FinanceExpensesTab
               currentYear={year}
@@ -2768,7 +2769,7 @@ function FinanceExpensesTab({
   );
 }
 
-function FinanceSponsorsTab({ currentYear, sponsors, fromDate, toDate, setFromDate, setToDate }: { currentYear: number; sponsors: Sponsor[]; fromDate: string; toDate: string; setFromDate: (value: string) => void; setToDate: (value: string) => void }) {
+function FinanceSponsorsTab({ currentYear, sponsors, fromDate, toDate, setFromDate, setToDate, canDeletePayments }: { currentYear: number; sponsors: Sponsor[]; fromDate: string; toDate: string; setFromDate: (value: string) => void; setToDate: (value: string) => void; canDeletePayments: boolean }) {
   const router = useRouter();
   const [search, setSearch] = useState("");
   const [editingSponsor, setEditingSponsor] = useState<Sponsor | "new" | null>(null);
@@ -2841,6 +2842,24 @@ function FinanceSponsorsTab({ currentYear, sponsors, fromDate, toDate, setFromDa
         setEditingSponsorPayment(null);
         router.refresh();
       }
+    });
+  }
+
+  function removeSponsorPayment(sponsor: Sponsor, payment: SponsorPayment) {
+    setConfirmAction({
+      title: "Delete Financial Partner Payment",
+      message: `Permanently delete the ${formatCurrency(payment.amount)} payment recorded on ${payment.paymentDate} for ${sponsor.name}? This cannot be undone.`,
+      confirmLabel: "Delete Payment",
+      action: async () => {
+        setResult(null);
+        const response = await deleteSponsorPayment(payment.id);
+        setResult(response);
+        if (response.ok) {
+          setConfirmAction(null);
+          setHistorySponsor(null);
+          router.refresh();
+        }
+      },
     });
   }
 
@@ -3026,11 +3045,13 @@ function FinanceSponsorsTab({ currentYear, sponsors, fromDate, toDate, setFromDa
           sponsor={historySponsor}
           payments={historySponsor.payments.filter((payment) => payment.year === currentYear)}
           currentYear={currentYear}
+          canDeletePayments={canDeletePayments}
           onClose={() => setHistorySponsor(null)}
           onEditPayment={(payment) => {
             setHistorySponsor(null);
             setEditingSponsorPayment({ sponsor: historySponsor, payment });
           }}
+          onDeletePayment={(payment) => removeSponsorPayment(historySponsor, payment)}
         />
       ) : null}
       {editingSponsorPayment ? (
@@ -3704,14 +3725,18 @@ function SponsorHistoryModal({
   sponsor,
   payments,
   currentYear,
+  canDeletePayments,
   onClose,
   onEditPayment,
+  onDeletePayment,
 }: {
   sponsor: Sponsor;
   payments: SponsorPayment[];
   currentYear: number;
+  canDeletePayments: boolean;
   onClose: () => void;
   onEditPayment: (payment: SponsorPayment) => void;
+  onDeletePayment: (payment: SponsorPayment) => void;
 }) {
   return (
     <Modal title="Financial Partner Payment History" onClose={onClose}>
@@ -3735,6 +3760,7 @@ function SponsorHistoryModal({
                   <div className="flex items-center gap-2">
                     <span className="text-xs text-gray-400">{payment.recordedBy}</span>
                     <IconButton label="Edit payment amount" icon={Pencil} onClick={() => onEditPayment(payment)} />
+                    {canDeletePayments ? <IconButton label="Delete payment" icon={Trash2} danger onClick={() => onDeletePayment(payment)} /> : null}
                   </div>
                 </div>
                 {payment.notes ? <p className="mt-2 text-xs text-gray-500">{payment.notes}</p> : null}

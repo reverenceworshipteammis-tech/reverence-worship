@@ -110,6 +110,8 @@ export default async function SettingsPage() {
       probationEnabled: boolValue(settings.get("notification_probation_enabled"), true),
       taskEnabled: boolValue(settings.get("notification_task_enabled"), true),
       financeEnabled: boolValue(settings.get("notification_finance_enabled"), true),
+      monthlyFinanceReportsEnabled: boolValue(settings.get("finance_monthly_reports_enabled"), false),
+      monthlyFinanceReportRecipients: stringValue(settings.get("finance_monthly_report_recipients"), ""),
       systemEnabled: boolValue(settings.get("notification_system_enabled"), true),
       birthdayEnabled: boolValue(settings.get("notification_birthday_enabled"), true),
       birthdayTitleTemplate: stringValue(settings.get("notification_birthday_title_template"), DEFAULT_BIRTHDAY_TITLE_TEMPLATE),

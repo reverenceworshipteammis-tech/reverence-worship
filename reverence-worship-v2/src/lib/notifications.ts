@@ -367,6 +367,22 @@ export async function sendCriticalSystemEmail(subject: string, message: string) 
   return true;
 }
 
+export async function sendEmailWithAttachments({
+  to,
+  subject,
+  text,
+  attachments,
+}: {
+  to: string[];
+  subject: string;
+  text: string;
+  attachments: Array<{ filename: string; content: Buffer; contentType: string }>;
+}) {
+  const configuration = getEmailConfiguration();
+  if (!configuration.configured) throw new Error(configuration.issue ?? "SMTP is not configured.");
+  await mailTransport().sendMail({ from: process.env.SMTP_FROM, to, subject, text, attachments });
+}
+
 export async function userIdsForRoles(roleNames: string[]) {
   const users = await prisma.user.findMany({
     where: { status: "active", roles: { some: { role: { name: { in: roleNames } } } } },

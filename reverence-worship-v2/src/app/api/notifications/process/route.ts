@@ -4,6 +4,7 @@ import { notifySuperAdmins, sendCriticalSystemEmail } from "@/lib/notifications"
 import { kigaliDateKey } from "@/lib/calendar-date";
 import { communityAttachmentCutoff } from "@/lib/community-attachment-retention";
 import { prisma } from "@/lib/prisma";
+import { runMonthlyFinanceReportJob } from "@/lib/monthly-finance-reports";
 
 export const runtime = "nodejs";
 
@@ -15,11 +16,12 @@ function authorized(request: NextRequest) {
 async function handler(request: NextRequest) {
   if (!authorized(request)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   try {
-    const [notifications, attachments] = await Promise.all([
+    const [notifications, attachments, financeReports] = await Promise.all([
       runScheduledNotificationJobs(),
       prisma.communityAttachment.deleteMany({ where: { post: { createdAt: { lte: communityAttachmentCutoff() } } } }),
+      runMonthlyFinanceReportJob(),
     ]);
-    return NextResponse.json({ ok: true, ...notifications, expiredCommunityAttachments: attachments.count });
+    return NextResponse.json({ ok: true, ...notifications, expiredCommunityAttachments: attachments.count, financeReports });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     try {

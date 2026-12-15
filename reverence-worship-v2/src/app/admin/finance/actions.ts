@@ -724,6 +724,52 @@ export async function updateSponsorPaymentAmount(formData: FormData) {
   return { ok: true, message: "Financial partner payment amount updated successfully." };
 }
 
+export async function deleteSponsorPayment(paymentId: number) {
+  const user = await requirePermission("finance", "delete-payments");
+
+  if (!Number.isInteger(paymentId) || paymentId <= 0) {
+    return { ok: false, message: "Financial partner payment not found." };
+  }
+
+  const result = await prisma.$transaction(async (tx) => {
+    const payment = await tx.sponsorPayment.findUnique({
+      where: { id: paymentId },
+      select: { id: true, sponsorId: true, year: true, amount: true, sponsor: { select: { status: true, commitmentAmount: true } } },
+    });
+    if (!payment) return { ok: false as const, message: "Financial partner payment not found." };
+
+    await tx.financeReconciliation.deleteMany({
+      where: { sourceType: "sponsor_payment", sourceId: payment.id },
+    });
+    await tx.sponsorPayment.delete({ where: { id: payment.id } });
+
+    const totalReceived = await tx.sponsorPayment.aggregate({
+      where: { sponsorId: payment.sponsorId, year: payment.year },
+      _sum: { amount: true },
+    });
+    if (payment.sponsor.status !== "inactive") {
+      const commitment = Number(payment.sponsor.commitmentAmount ?? 0);
+      const received = Number(totalReceived._sum.amount ?? 0);
+      await tx.sponsor.update({
+        where: { id: payment.sponsorId },
+        data: { status: commitment > 0 && received >= commitment ? "completed" : "active" },
+      });
+    }
+
+    return { ok: true as const, sponsorId: payment.sponsorId, year: payment.year, amount: Number(payment.amount) };
+  });
+
+  if (!result.ok) return result;
+  revalidatePath("/admin/finance");
+  await logFinance(user.id, "finance.sponsor-payment.deleted", {
+    paymentId,
+    sponsorId: result.sponsorId,
+    year: result.year,
+    amount: result.amount,
+  });
+  return { ok: true, message: "Financial partner payment deleted successfully." };
+}
+
 export async function deactivateSponsor(id: number) {
   const user = await requirePermission("finance", "delete-sponsors");
 

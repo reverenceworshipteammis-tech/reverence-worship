@@ -13,6 +13,7 @@ import {
 } from "@/lib/session-policy";
 import { unsupportedBirthdayPlaceholders } from "@/lib/birthday-rules";
 import { isPeriodDateKey } from "@/lib/current-period-rules";
+import { parseFinanceReportRecipients } from "@/lib/monthly-finance-report-rules";
 import {
   ACCOUNT_NOTIFICATION_EVENTS,
   accountNotificationEventChannelSettingKey,
@@ -234,6 +235,15 @@ export async function updateProbationSettings(formData: FormData) {
 
 export async function updateNotificationSettings(formData: FormData) {
   try {
+    const monthlyFinanceReportsEnabled = readBoolean(formData, "finance_monthly_reports_enabled");
+    const monthlyFinanceReportRecipients = parseFinanceReportRecipients(readString(formData, "finance_monthly_report_recipients"));
+    if (monthlyFinanceReportsEnabled && !monthlyFinanceReportRecipients.length) {
+      throw new Error("Add at least one recipient email before enabling monthly finance reports.");
+    }
+    if (monthlyFinanceReportsEnabled && !getEmailConfiguration().configured) {
+      throw new Error("Configure SMTP in the server environment before enabling monthly finance reports.");
+    }
+
     const accountStatusMessageTemplate = readString(formData, "notification_account_status_message_template");
     const accountRoleMessageTemplate = readString(formData, "notification_account_role_message_template");
     if (!accountStatusMessageTemplate || !accountRoleMessageTemplate) {
@@ -278,6 +288,8 @@ export async function updateNotificationSettings(formData: FormData) {
       notification_probation_enabled: readBoolean(formData, "notification_probation_enabled"),
       notification_task_enabled: readBoolean(formData, "notification_task_enabled"),
       notification_finance_enabled: readBoolean(formData, "notification_finance_enabled"),
+      finance_monthly_reports_enabled: monthlyFinanceReportsEnabled,
+      finance_monthly_report_recipients: monthlyFinanceReportRecipients.join(", "),
       notification_system_enabled: readBoolean(formData, "notification_system_enabled"),
       notification_birthday_enabled: readBoolean(formData, "notification_birthday_enabled"),
       notification_birthday_in_app_enabled: readBoolean(formData, "notification_birthday_in_app_enabled"),

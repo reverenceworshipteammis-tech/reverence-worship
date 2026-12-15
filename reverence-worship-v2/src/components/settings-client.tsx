@@ -60,6 +60,8 @@ export type SettingsValues = {
     probationEnabled: boolean;
     taskEnabled: boolean;
     financeEnabled: boolean;
+    monthlyFinanceReportsEnabled: boolean;
+    monthlyFinanceReportRecipients: string;
     systemEnabled: boolean;
     birthdayEnabled: boolean;
     birthdayTitleTemplate: string;
@@ -874,6 +876,27 @@ export function SettingsClient({ values }: { values: SettingsValues }) {
                     </button>
                   </div>
                 </div>
+              </div>
+            </div>
+            <div className="mb-5 rounded-xl border border-blue-200 bg-blue-50/50 p-4">
+              <h3 className="font-semibold text-slate-900">Monthly Finance Email Backup</h3>
+              <p className="mt-1 text-sm text-slate-600">A ZIP of the previous month’s finance reports is sent during the first week of each month.</p>
+              <div className="mt-4 grid gap-4 sm:grid-cols-2 sm:items-end">
+                <CheckField
+                  name="finance_monthly_reports_enabled"
+                  label="Send monthly finance reports"
+                  note="Reports are sent automatically after the month closes."
+                  defaultChecked={values.notifications.monthlyFinanceReportsEnabled}
+                />
+                <Field label="Recipient email addresses" note="Separate multiple addresses with commas or spaces.">
+                  <input
+                    name="finance_monthly_report_recipients"
+                    type="text"
+                    defaultValue={values.notifications.monthlyFinanceReportRecipients}
+                    placeholder="finance@example.org"
+                    className={inputClass}
+                  />
+                </Field>
               </div>
             </div>
             <div className="space-y-4">
