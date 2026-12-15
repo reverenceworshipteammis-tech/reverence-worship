@@ -571,16 +571,17 @@ export async function saveSponsor(formData: FormData) {
   const email = readString(formData, "email") || null;
   const phone = readString(formData, "phone") || null;
   const commitmentAmount = Number(readString(formData, "commitment_amount") || 0);
-  const fundType = readString(formData, "fund_type") || "one_time";
+  const submittedFundType = readString(formData, "fund_type") || "one_time";
+  const fundType = submittedFundType === "annual" ? "one_time" : submittedFundType;
   const notes = readString(formData, "notes") || null;
   const year = Number(readString(formData, "year"));
 
-  if (!name) return { ok: false, message: "Sponsor name is required." };
+  if (!name) return { ok: false, message: "Partner name is required." };
   if (email && !email.includes("@")) return { ok: false, message: "Please enter a valid email." };
   if (!Number.isFinite(commitmentAmount) || commitmentAmount < 0) {
     return { ok: false, message: "Commitment amount must be valid." };
   }
-  if (!["one_time", "monthly", "annual"].includes(fundType)) {
+  if (!["one_time", "monthly", "termly"].includes(fundType)) {
     return { ok: false, message: "Please select a valid fund type." };
   }
   if (!Number.isInteger(year) || year < 2000 || year > 2100) {
@@ -618,7 +619,7 @@ export async function saveSponsor(formData: FormData) {
 
   revalidatePath("/admin/finance");
   await logFinance(user.id, id ? "finance.sponsor.updated" : "finance.sponsor.created", { sponsorId: id || null, name, year, commitmentAmount });
-  return { ok: true, message: id ? "Sponsor updated successfully." : "Sponsor created successfully." };
+  return { ok: true, message: id ? "Partner updated successfully." : "Partner created successfully." };
 }
 
 export async function recordSponsorPayment(formData: FormData) {
@@ -631,7 +632,7 @@ export async function recordSponsorPayment(formData: FormData) {
   const notes = readString(formData, "notes") || null;
 
   if (!Number.isInteger(sponsorId) || sponsorId <= 0) {
-    return { ok: false, message: "Please select a sponsor." };
+    return { ok: false, message: "Please select a financial partner." };
   }
   if (!Number.isFinite(amount) || amount <= 0) {
     return { ok: false, message: "Payment amount must be greater than zero." };
@@ -645,10 +646,10 @@ export async function recordSponsorPayment(formData: FormData) {
     select: { status: true, commitmentAmount: true },
   });
   if (!sponsor) {
-    return { ok: false, message: "Sponsor not found." };
+    return { ok: false, message: "Financial partner not found." };
   }
   if (sponsor.status === "inactive") {
-    return { ok: false, message: "Payments cannot be recorded for an inactive sponsor." };
+    return { ok: false, message: "Payments cannot be recorded for an inactive financial partner." };
   }
 
   await prisma.sponsorPayment.create({
@@ -678,14 +679,56 @@ export async function recordSponsorPayment(formData: FormData) {
 
   revalidatePath("/admin/finance");
   await logFinance(user.id, "finance.sponsor-payment.created", { sponsorId, year, amount });
-  return { ok: true, message: "Sponsor payment recorded successfully." };
+  return { ok: true, message: "Financial partner payment recorded successfully." };
+}
+
+export async function updateSponsorPaymentAmount(formData: FormData) {
+  const user = await requirePermission("finance", "manage-sponsors");
+  const paymentId = Number(readString(formData, "payment_id"));
+  const amount = Number(readString(formData, "amount"));
+
+  if (!Number.isInteger(paymentId) || paymentId <= 0) {
+    return { ok: false, message: "Financial partner payment not found." };
+  }
+  if (!Number.isFinite(amount) || amount <= 0) {
+    return { ok: false, message: "Payment amount must be greater than zero." };
+  }
+
+  const payment = await prisma.sponsorPayment.findUnique({
+    where: { id: paymentId },
+    select: { id: true, sponsorId: true, year: true, amount: true, sponsor: { select: { status: true, commitmentAmount: true } } },
+  });
+  if (!payment) return { ok: false, message: "Financial partner payment not found." };
+
+  await prisma.sponsorPayment.update({ where: { id: paymentId }, data: { amount } });
+  const totalReceived = await prisma.sponsorPayment.aggregate({
+    where: { sponsorId: payment.sponsorId, year: payment.year },
+    _sum: { amount: true },
+  });
+  if (payment.sponsor.status !== "inactive") {
+    const commitment = Number(payment.sponsor.commitmentAmount ?? 0);
+    const received = Number(totalReceived._sum.amount ?? 0);
+    await prisma.sponsor.update({
+      where: { id: payment.sponsorId },
+      data: { status: commitment > 0 && received >= commitment ? "completed" : "active" },
+    });
+  }
+
+  revalidatePath("/admin/finance");
+  await logFinance(user.id, "finance.sponsor-payment.amount-updated", {
+    paymentId,
+    sponsorId: payment.sponsorId,
+    previousAmount: Number(payment.amount),
+    amount,
+  });
+  return { ok: true, message: "Financial partner payment amount updated successfully." };
 }
 
 export async function deactivateSponsor(id: number) {
   const user = await requirePermission("finance", "delete-sponsors");
 
   if (!Number.isInteger(id) || id <= 0) {
-    return { ok: false, message: "Sponsor not found." };
+    return { ok: false, message: "Financial partner not found." };
   }
 
   const result = await prisma.sponsor.updateMany({
@@ -696,20 +739,57 @@ export async function deactivateSponsor(id: number) {
     const sponsorExists = await prisma.sponsor.findUnique({ where: { id }, select: { id: true } });
     return {
       ok: false,
-      message: sponsorExists ? "Sponsor is already inactive." : "Sponsor not found.",
+      message: sponsorExists ? "Financial partner is already inactive." : "Financial partner not found.",
     };
   }
 
   revalidatePath("/admin/finance");
   await logFinance(user.id, "finance.sponsor.deactivated", { sponsorId: id });
-  return { ok: true, message: "Sponsor deactivated successfully. Payment history was preserved." };
+  return { ok: true, message: "Financial partner deactivated successfully. Payment history was preserved." };
+}
+
+export async function deleteSponsor(id: number) {
+  const user = await requirePermission("finance", "delete-sponsors");
+
+  if (!Number.isInteger(id) || id <= 0) {
+    return { ok: false, message: "Financial partner not found." };
+  }
+
+  const result = await prisma.$transaction(async (tx) => {
+    const sponsor = await tx.sponsor.findUnique({
+      where: { id },
+      select: { id: true, name: true, status: true, payments: { select: { id: true } } },
+    });
+    if (!sponsor) return { ok: false as const, message: "Financial partner not found." };
+    if (sponsor.status !== "inactive") {
+      return { ok: false as const, message: "Deactivate this financial partner before permanently deleting it." };
+    }
+
+    const paymentIds = sponsor.payments.map((payment) => payment.id);
+    const deleted = await tx.sponsor.deleteMany({ where: { id, status: "inactive" } });
+    if (deleted.count === 0) {
+      return { ok: false as const, message: "Deactivate this financial partner before permanently deleting it." };
+    }
+    if (paymentIds.length) {
+      await tx.financeReconciliation.deleteMany({
+        where: { sourceType: "sponsor_payment", sourceId: { in: paymentIds } },
+      });
+    }
+    return { ok: true as const, name: sponsor.name, paymentCount: paymentIds.length };
+  });
+
+  if (!result.ok) return result;
+
+  revalidatePath("/admin/finance");
+  await logFinance(user.id, "finance.sponsor.deleted", { sponsorId: id, name: result.name, paymentCount: result.paymentCount });
+  return { ok: true, message: "Financial partner and associated payment history permanently deleted." };
 }
 
 export async function reactivateSponsor(id: number) {
   const user = await requirePermission("finance", "manage-sponsors");
 
   if (!Number.isInteger(id) || id <= 0) {
-    return { ok: false, message: "Sponsor not found." };
+    return { ok: false, message: "Financial partner not found." };
   }
 
   const result = await prisma.sponsor.updateMany({
@@ -720,13 +800,13 @@ export async function reactivateSponsor(id: number) {
     const sponsorExists = await prisma.sponsor.findUnique({ where: { id }, select: { id: true } });
     return {
       ok: false,
-      message: sponsorExists ? "Sponsor is already active." : "Sponsor not found.",
+      message: sponsorExists ? "Financial partner is already active." : "Financial partner not found.",
     };
   }
 
   revalidatePath("/admin/finance");
   await logFinance(user.id, "finance.sponsor.reactivated", { sponsorId: id });
-  return { ok: true, message: "Sponsor reactivated successfully. Payment history was preserved." };
+  return { ok: true, message: "Financial partner reactivated successfully. Payment history was preserved." };
 }
 
 export async function saveExpense(formData: FormData) {

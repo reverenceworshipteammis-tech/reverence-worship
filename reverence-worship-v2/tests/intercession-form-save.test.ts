@@ -29,6 +29,10 @@ async function actionsFixture() {
       update: async ({ data }: { data: object }) => { calls.push("update"); return { ...current, ...data, updatedAt: new Date() }; },
       findMany: () => { calls.push("cleanup"); return never(); },
     },
+    formSubmission: {
+      findMany: async () => { calls.push("submission-option-sync"); return []; },
+      update: async () => { calls.push("submission-option-update"); },
+    },
     $queryRaw: async () => [],
     $transaction: async (run: (client: unknown) => unknown) => run(prisma),
     notification: { deleteMany: () => { calls.push("notification-removal"); return never(); } },
@@ -84,7 +88,7 @@ test("editing returns before removed-image cleanup or navigation revalidation", 
   const result = await fixture.actions.updateSpiritualFormFromBuilder(72, data);
   assert.equal(result.ok, true);
   assert.deepEqual(fixture.permissions, ["edit-forms"]);
-  assert.deepEqual(fixture.calls, ["update"]);
+  assert.deepEqual(fixture.calls, ["update", "submission-option-sync"]);
   void fixture.background[0]();
   await setImmediate();
   assert.ok(fixture.calls.includes("cleanup"));

@@ -36,6 +36,7 @@ import {
   Settings,
   Trash2,
   UserCheck,
+  UserMinus,
   Users,
   X,
 } from "lucide-react";
@@ -45,6 +46,7 @@ import {
   deleteFinanceActionPlan,
   deleteFinanceActionPlanTask,
   deactivateSponsor,
+  deleteSponsor,
   rejectExpense,
   voidExpense,
   deleteFinancePayment,
@@ -59,6 +61,7 @@ import {
   saveFinanceTermSettings,
   saveSponsor,
   updateTermContributionTotal,
+  updateSponsorPaymentAmount,
   updateFinancePayment,
 } from "@/app/admin/finance/actions";
 import { calculateAvailableBalance, calculateContributionRate } from "@/lib/finance-rules";
@@ -319,7 +322,7 @@ export function FinanceClient({
     ...(permissions.manageSettings ? [{ id: "settings", label: "Settings", mobileLabel: "Settings", icon: Settings }] : []),
     { id: "contributions", label: "Contributions", mobileLabel: "Contrib.", icon: HandCoins },
     { id: "payments", label: "Payments", mobileLabel: "Pay", icon: CreditCard },
-    { id: "sponsors", label: "Sponsors", mobileLabel: "Sponsors", icon: Users },
+    { id: "sponsors", label: "Partners", mobileLabel: "Partners", icon: Users },
     { id: "expenses", label: "Expenses", mobileLabel: "Expenses", icon: Receipt },
     ...(permissions.viewReports ? [{ id: "ledger", label: "Ledger & Reports", mobileLabel: "Reports", icon: FileSpreadsheet }] : []),
     { id: "action-plans", label: "Action Plans", mobileLabel: "Plans", icon: ClipboardList },
@@ -442,7 +445,7 @@ export function FinanceClient({
                   <FieldLabel label="To"><input type="date" value={endDate} onChange={(event) => setEndDate(event.target.value)} className="h-8 w-full min-w-0 rounded-lg border border-gray-300 px-2 text-xs" /></FieldLabel>
                 </div>
                 <FinanceStat label="Total Expenses" value={stats.totalExpenses} tone="rose" icon={Receipt} />
-                <FinanceStat label="Unpaid Commitments" value={stats.pendingAmount} tone="amber" icon={CreditCard} />
+                <FinanceStat label="Pending Commitments" value={stats.pendingAmount} tone="amber" icon={CreditCard} />
                 <FinanceStat label="Collection Rate" value={stats.collectionRate} tone="violet" icon={BarChart3} format="percentage" />
                 <button
                   type="button"
@@ -605,7 +608,7 @@ function FinanceLedgerReportsTab({ payments, contributionEvents, gifts, sponsors
       ...payments.filter((item) => item.status !== "voided").map((item) => ({ sourceType: "payment", sourceId: item.id, date: item.paymentDateRaw, description: item.userName, income: item.amount, expense: 0, status: item.status })),
       ...contributionEvents.flatMap((event) => event.payments.filter((item) => item.status !== "voided").map((item) => ({ sourceType: "event_contribution_payment", sourceId: item.id, date: item.paymentDateRaw, description: `${event.title} - ${item.userName}`, income: item.amount, expense: 0, status: item.status }))),
       ...gifts.filter((item) => item.receivedAmount > 0).map((item) => ({ sourceType: "gift", sourceId: item.id, date: item.dateRaw, description: `Gift - ${item.donorName}`, income: item.receivedAmount, expense: 0, status: item.status })),
-      ...sponsors.flatMap((sponsor) => sponsor.payments.map((item) => ({ sourceType: "sponsor_payment", sourceId: item.id, date: item.paymentDateRaw, description: `Sponsor payment - ${sponsor.name}`, income: item.amount, expense: 0, status: "completed" }))),
+      ...sponsors.flatMap((sponsor) => sponsor.payments.map((item) => ({ sourceType: "sponsor_payment", sourceId: item.id, date: item.paymentDateRaw, description: `Financial partner payment - ${sponsor.name}`, income: item.amount, expense: 0, status: "completed" }))),
       ...expenses.filter((item) => item.status === "approved" || item.status === "void_pending").map((item) => ({ sourceType: "expense", sourceId: item.id, date: item.dateRaw, description: item.description || "Expense", income: 0, expense: item.amount, status: item.status })),
     ].filter((item) => (!startDate || item.date >= startDate) && (!endDate || item.date <= endDate));
     const sorted = rows.sort((a, b) => a.date.localeCompare(b.date) || a.sourceId - b.sourceId);
@@ -2768,10 +2771,10 @@ function FinanceExpensesTab({
 function FinanceSponsorsTab({ currentYear, sponsors, fromDate, toDate, setFromDate, setToDate }: { currentYear: number; sponsors: Sponsor[]; fromDate: string; toDate: string; setFromDate: (value: string) => void; setToDate: (value: string) => void }) {
   const router = useRouter();
   const [search, setSearch] = useState("");
-  const [requestedPage, setRequestedPage] = useState(1);
   const [editingSponsor, setEditingSponsor] = useState<Sponsor | "new" | null>(null);
   const [paymentSponsor, setPaymentSponsor] = useState<Sponsor | null>(null);
   const [historySponsor, setHistorySponsor] = useState<Sponsor | null>(null);
+  const [editingSponsorPayment, setEditingSponsorPayment] = useState<{ sponsor: Sponsor; payment: SponsorPayment } | null>(null);
   const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null);
   const [pending, startTransition] = useTransition();
@@ -2798,16 +2801,11 @@ function FinanceSponsorsTab({ currentYear, sponsors, fromDate, toDate, setFromDa
       .sort((a, b) => a.name.localeCompare(b.name));
   }, [sponsors, fromDate, toDate, fromYear, toYear, search]);
 
-  const recordsPerPage = 10;
-  const totalPages = Math.max(1, Math.ceil(filteredSponsors.length / recordsPerPage));
-  const currentPage = Math.min(requestedPage, totalPages);
-  const firstRecordIndex = (currentPage - 1) * recordsPerPage;
-  const paginatedSponsors = filteredSponsors.slice(firstRecordIndex, firstRecordIndex + recordsPerPage);
-
   const stats = {
     totalSponsors: filteredSponsors.length,
     totalReceived: filteredSponsors.reduce((sum, sponsor) => sum + sponsor.rangeReceived, 0),
     totalCommitments: filteredSponsors.reduce((sum, sponsor) => sum + sponsor.commitmentAmount, 0),
+    totalPendingCommitments: filteredSponsors.reduce((sum, sponsor) => sum + Math.max(sponsor.commitmentAmount - sponsor.rangeReceived, 0), 0),
   };
 
   function submitSponsor(formData: FormData) {
@@ -2834,11 +2832,23 @@ function FinanceSponsorsTab({ currentYear, sponsors, fromDate, toDate, setFromDa
     });
   }
 
+  function submitSponsorPaymentAmount(formData: FormData) {
+    setResult(null);
+    startTransition(async () => {
+      const response = await updateSponsorPaymentAmount(formData);
+      setResult(response);
+      if (response.ok) {
+        setEditingSponsorPayment(null);
+        router.refresh();
+      }
+    });
+  }
+
   function removeSponsor(sponsor: Sponsor) {
     setConfirmAction({
-      title: "Deactivate Sponsor",
+      title: "Deactivate Financial Partner",
       message: `Deactivate "${sponsor.name}"? Its payment history will be preserved.`,
-      confirmLabel: "Deactivate Sponsor",
+      confirmLabel: "Deactivate Partner",
       action: async () => {
         setResult(null);
         const response = await deactivateSponsor(sponsor.id);
@@ -2853,13 +2863,30 @@ function FinanceSponsorsTab({ currentYear, sponsors, fromDate, toDate, setFromDa
 
   function restoreSponsor(sponsor: Sponsor) {
     setConfirmAction({
-      title: "Reactivate Sponsor",
+      title: "Reactivate Financial Partner",
       message: `Reactivate "${sponsor.name}"? They will be able to make new payments again.`,
-      confirmLabel: "Reactivate Sponsor",
+      confirmLabel: "Reactivate Partner",
       tone: "primary",
       action: async () => {
         setResult(null);
         const response = await reactivateSponsor(sponsor.id);
+        setResult(response);
+        if (response.ok) {
+          setConfirmAction(null);
+          router.refresh();
+        }
+      },
+    });
+  }
+
+  function permanentlyDeleteSponsor(sponsor: Sponsor) {
+    setConfirmAction({
+      title: "Permanently Delete Financial Partner",
+      message: `Permanently delete "${sponsor.name}" and all ${sponsor.paymentsCount} associated payment records? This cannot be undone.`,
+      confirmLabel: "Delete Permanently",
+      action: async () => {
+        setResult(null);
+        const response = await deleteSponsor(sponsor.id);
         setResult(response);
         if (response.ok) {
           setConfirmAction(null);
@@ -2876,14 +2903,14 @@ function FinanceSponsorsTab({ currentYear, sponsors, fromDate, toDate, setFromDa
     }
 
     const lines = [
-      ["Sponsor", "Phone", "Commitment (RWF)", "Received (RWF)", "Remaining (RWF)", "Fund Type", "Status", "Notes"],
+      ["Financial Partner", "Phone", "Commitment (RWF)", "Received (RWF)", "Remaining (RWF)", "Fund Type", "Status", "Notes"],
       ...filteredSponsors.map((sponsor) => [
         sponsor.name,
         sponsor.phone ?? "",
         sponsor.commitmentAmount,
         sponsor.rangeReceived,
         Math.max(sponsor.commitmentAmount - sponsor.rangeReceived, 0),
-        sponsor.fundType,
+        sponsorFundTypeLabel(sponsor.fundType),
         sponsorStatus(sponsor.status, sponsor.commitmentAmount, sponsor.rangeReceived).label,
         sponsor.notes ?? "",
       ]),
@@ -2893,7 +2920,7 @@ function FinanceSponsorsTab({ currentYear, sponsors, fromDate, toDate, setFromDa
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `sponsors_${fromDate}_to_${toDate}.csv`;
+    link.download = `financial_partners_${fromDate}_to_${toDate}.csv`;
     link.click();
     URL.revokeObjectURL(url);
   }
@@ -2901,13 +2928,13 @@ function FinanceSponsorsTab({ currentYear, sponsors, fromDate, toDate, setFromDa
   return (
     <div className="space-y-4">
       <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
-        <h2 className="text-base font-semibold text-gray-800">Sponsors</h2>
+        <h2 className="text-base font-semibold text-gray-800">Partners</h2>
         <div className="grid w-full grid-cols-2 gap-2 sm:w-auto sm:flex sm:flex-wrap sm:items-end sm:gap-3">
           <FieldLabel label="From">
-            <input type="date" value={fromDate} onChange={(event) => { setFromDate(event.target.value); setRequestedPage(1); }} className="h-9 w-full rounded-lg border border-gray-300 px-2 text-xs outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 sm:h-8" />
+            <input type="date" value={fromDate} onChange={(event) => setFromDate(event.target.value)} className="h-9 w-full rounded-lg border border-gray-300 px-2 text-xs outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 sm:h-8" />
           </FieldLabel>
           <FieldLabel label="To">
-            <input type="date" value={toDate} onChange={(event) => { setToDate(event.target.value); setRequestedPage(1); }} className="h-9 w-full rounded-lg border border-gray-300 px-2 text-xs outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 sm:h-8" />
+            <input type="date" value={toDate} onChange={(event) => setToDate(event.target.value)} className="h-9 w-full rounded-lg border border-gray-300 px-2 text-xs outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 sm:h-8" />
           </FieldLabel>
           <button type="button" onClick={exportCsv} className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-green-600 px-3 text-xs text-white transition hover:bg-green-700 sm:h-8">
             <FileSpreadsheet className="size-4" />
@@ -2915,23 +2942,24 @@ function FinanceSponsorsTab({ currentYear, sponsors, fromDate, toDate, setFromDa
           </button>
           <button type="button" onClick={() => setEditingSponsor("new")} className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 text-xs text-white transition hover:bg-blue-700 sm:h-8">
             <PlusCircle className="size-4" />
-            Add Sponsor
+            Add Partner
           </button>
         </div>
       </div>
 
-      <div className="grid max-w-3xl grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3">
-        <InfoCard label="Total Sponsors" value={String(stats.totalSponsors)} tone="blue" />
+      <div className="grid max-w-5xl grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
+        <InfoCard label="Total Partners" value={String(stats.totalSponsors)} tone="blue" />
+        <InfoCard label="Total Commitments" value={formatCurrency(stats.totalCommitments)} tone="purple" wide />
         <InfoCard label="Total Received" value={formatCurrency(stats.totalReceived)} tone="green" />
-        <InfoCard label="Commitments" value={formatCurrency(stats.totalCommitments)} tone="purple" wide />
+        <InfoCard label="Total Pending Commitments" value={formatCurrency(stats.totalPendingCommitments)} tone="amber" />
       </div>
 
       <div className="max-w-xl">
         <label className="relative block">
           <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-gray-400" aria-hidden="true" />
-          <input value={search} onChange={(event) => { setSearch(event.target.value); setRequestedPage(1); }} placeholder="Search by sponsor name or phone..." className="h-9 w-full rounded-lg border border-gray-300 px-9 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 sm:h-8" />
+          <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search by partner name or phone..." className="h-9 w-full rounded-lg border border-gray-300 px-9 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 sm:h-8" />
         </label>
-        <p className="mt-1 text-xs text-gray-500">{filteredSponsors.length} sponsors found</p>
+        <p className="mt-1 text-xs text-gray-500">{filteredSponsors.length} partners found</p>
       </div>
 
       {result ? (
@@ -2942,13 +2970,13 @@ function FinanceSponsorsTab({ currentYear, sponsors, fromDate, toDate, setFromDa
         <table className="min-w-full divide-y divide-gray-200 text-sm">
           <thead className="bg-gray-50">
             <tr>
-              {["Sponsor", "Commitment", "Received", "Remaining", "Status", "Actions"].map((header) => (
+              {["Financial Partner", "Commitment", "Received", "Remaining", "Status", "Actions"].map((header) => (
                 <th key={header} className="px-3 py-2 text-left text-xs font-medium uppercase text-gray-500">{header}</th>
               ))}
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100 bg-white">
-            {filteredSponsors.length ? paginatedSponsors.map((sponsor) => {
+            {filteredSponsors.length ? filteredSponsors.map((sponsor) => {
               const status = sponsorStatus(sponsor.status, sponsor.commitmentAmount, sponsor.rangeReceived);
               const remaining = Math.max(sponsor.commitmentAmount - sponsor.rangeReceived, 0);
               return (
@@ -2957,7 +2985,12 @@ function FinanceSponsorsTab({ currentYear, sponsors, fromDate, toDate, setFromDa
                     <p className="font-medium text-gray-800">{sponsor.name} <span className="text-xs text-gray-400">({sponsor.year})</span></p>
                   </td>
                   <td className="px-3 py-3 font-medium text-gray-700">{sponsor.commitmentAmount > 0 ? formatCurrency(sponsor.commitmentAmount) : "-"}</td>
-                  <td className="px-3 py-3 font-medium text-green-600">{formatCurrency(sponsor.rangeReceived)}</td>
+                  <td className="px-3 py-3 font-medium text-green-600">
+                    <div className="flex items-center gap-1">
+                      {formatCurrency(sponsor.rangeReceived)}
+                      {sponsor.paymentsCount > 0 ? <IconButton label="Edit recorded payment amount" icon={Pencil} onClick={() => setHistorySponsor(sponsor)} /> : null}
+                    </div>
+                  </td>
                   <td className="px-3 py-3 font-medium text-gray-600">{sponsor.commitmentAmount > 0 ? formatCurrency(remaining) : "-"}</td>
                   <td className="px-3 py-3">
                     <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${status.className}`}>{status.label}</span>
@@ -2966,38 +2999,21 @@ function FinanceSponsorsTab({ currentYear, sponsors, fromDate, toDate, setFromDa
                     <div className="flex items-center gap-1">
                       {sponsor.status !== "inactive" ? <IconButton label="Record Payment" icon={PlusCircle} onClick={() => setPaymentSponsor(sponsor)} /> : null}
                       <IconButton label="View History" icon={FileSearch2} onClick={() => setHistorySponsor(sponsor)} />
-                      <IconButton label="Edit Sponsor" icon={Pencil} onClick={() => setEditingSponsor(sponsor)} />
-                      {sponsor.status === "inactive" ? <IconButton label="Reactivate Sponsor" icon={UserCheck} onClick={() => restoreSponsor(sponsor)} /> : null}
-                      {sponsor.status !== "inactive" ? <IconButton label="Deactivate Sponsor" icon={Trash2} onClick={() => removeSponsor(sponsor)} danger /> : null}
+                      <IconButton label="Edit Partner" icon={Pencil} onClick={() => setEditingSponsor(sponsor)} />
+                      {sponsor.status === "inactive" ? <IconButton label="Reactivate Partner" icon={UserCheck} onClick={() => restoreSponsor(sponsor)} /> : <IconButton label="Deactivate Partner" icon={UserMinus} onClick={() => removeSponsor(sponsor)} danger />}
+                      {sponsor.status === "inactive" ? <IconButton label="Delete Partner Permanently" icon={Trash2} onClick={() => permanentlyDeleteSponsor(sponsor)} danger /> : null}
                     </div>
                   </td>
                 </tr>
               );
             }) : (
               <tr>
-                <td colSpan={6} className="px-4 py-10 text-center text-gray-500">No sponsors found for this date range</td>
+                <td colSpan={6} className="px-4 py-10 text-center text-gray-500">No financial partners found for this date range</td>
               </tr>
             )}
           </tbody>
         </table>
       </div>
-
-      {filteredSponsors.length > recordsPerPage ? (
-        <div className="flex flex-col items-center justify-between gap-3 border-t border-gray-100 pt-3 sm:flex-row">
-          <p className="text-xs text-gray-500">
-            Showing {firstRecordIndex + 1}–{Math.min(firstRecordIndex + recordsPerPage, filteredSponsors.length)} of {filteredSponsors.length} sponsors
-          </p>
-          <div className="flex items-center gap-2">
-            <button type="button" disabled={currentPage === 1} onClick={() => setRequestedPage(currentPage - 1)} className="h-8 rounded-lg border border-gray-300 px-3 text-xs font-medium text-gray-700 transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40">
-              Previous
-            </button>
-            <span className="min-w-20 text-center text-xs font-medium text-gray-600">Page {currentPage} of {totalPages}</span>
-            <button type="button" disabled={currentPage === totalPages} onClick={() => setRequestedPage(currentPage + 1)} className="h-8 rounded-lg border border-gray-300 px-3 text-xs font-medium text-gray-700 transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40">
-              Next
-            </button>
-          </div>
-        </div>
-      ) : null}
 
       {editingSponsor ? (
         <SponsorModal sponsor={editingSponsor === "new" ? null : editingSponsor} currentYear={currentYear} pending={pending} onClose={() => setEditingSponsor(null)} onSubmit={submitSponsor} />
@@ -3006,7 +3022,25 @@ function FinanceSponsorsTab({ currentYear, sponsors, fromDate, toDate, setFromDa
         <SponsorPaymentModal sponsor={paymentSponsor} currentYear={currentYear} pending={pending} onClose={() => setPaymentSponsor(null)} onSubmit={submitSponsorPayment} />
       ) : null}
       {historySponsor ? (
-        <SponsorHistoryModal sponsor={historySponsor} payments={historySponsor.payments.filter((payment) => payment.year === currentYear)} currentYear={currentYear} onClose={() => setHistorySponsor(null)} />
+        <SponsorHistoryModal
+          sponsor={historySponsor}
+          payments={historySponsor.payments.filter((payment) => payment.year === currentYear)}
+          currentYear={currentYear}
+          onClose={() => setHistorySponsor(null)}
+          onEditPayment={(payment) => {
+            setHistorySponsor(null);
+            setEditingSponsorPayment({ sponsor: historySponsor, payment });
+          }}
+        />
+      ) : null}
+      {editingSponsorPayment ? (
+        <SponsorPaymentAmountModal
+          sponsor={editingSponsorPayment.sponsor}
+          payment={editingSponsorPayment.payment}
+          pending={pending}
+          onClose={() => setEditingSponsorPayment(null)}
+          onSubmit={submitSponsorPaymentAmount}
+        />
       ) : null}
       {confirmAction ? (
         <FinanceConfirmModal
@@ -3020,11 +3054,12 @@ function FinanceSponsorsTab({ currentYear, sponsors, fromDate, toDate, setFromDa
   );
 }
 
-function InfoCard({ label, value, tone, wide = false }: { label: string; value: string; tone: "blue" | "green" | "purple"; wide?: boolean }) {
+function InfoCard({ label, value, tone, wide = false }: { label: string; value: string; tone: "blue" | "green" | "purple" | "amber"; wide?: boolean }) {
   const colors = {
     blue: "bg-blue-50 text-blue-600",
     green: "bg-green-50 text-green-600",
     purple: "bg-purple-50 text-purple-600",
+    amber: "bg-amber-50 text-amber-600",
   };
   return (
     <div className={`rounded-lg p-3 ${colors[tone]} ${wide ? "col-span-2 sm:col-span-1" : ""}`}>
@@ -3567,7 +3602,7 @@ function SponsorModal({
   onSubmit: (formData: FormData) => void;
 }) {
   return (
-    <Modal title={sponsor ? "Edit Sponsor" : "Add Sponsor"} onClose={onClose}>
+    <Modal title={sponsor ? "Edit Financial Partner" : "Add Financial Partner"} onClose={onClose}>
       <form
         className="space-y-4"
         onSubmit={(event) => {
@@ -3577,7 +3612,7 @@ function SponsorModal({
       >
         <input type="hidden" name="id" value={sponsor?.id ?? ""} />
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <FieldLabel label="Sponsor Name">
+          <FieldLabel label="Partner Name">
             <input name="name" required defaultValue={sponsor?.name ?? ""} className={fieldClass} />
           </FieldLabel>
           <FieldLabel label="Year">
@@ -3590,20 +3625,20 @@ function SponsorModal({
             <input name="phone" defaultValue={sponsor?.phone ?? ""} className={fieldClass} />
           </FieldLabel>
           <FieldLabel label="Commitment Amount">
-            <input name="commitment_amount" type="number" min={0} step="0.01" defaultValue={sponsor?.commitmentAmount ?? 0} className={fieldClass} />
+            <input name="commitment_amount" type="text" inputMode="decimal" pattern="[0-9]+(\.[0-9]{1,2})?" defaultValue={sponsor?.commitmentAmount ?? 0} className={`${fieldClass} [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none`} />
           </FieldLabel>
           <FieldLabel label="Fund Type">
-            <select name="fund_type" defaultValue={sponsor?.fundType ?? "one_time"} className={fieldClass}>
+            <select name="fund_type" defaultValue={!sponsor || sponsor.fundType === "annual" ? "one_time" : sponsor.fundType} className={fieldClass}>
               <option value="one_time">One Time</option>
               <option value="monthly">Monthly</option>
-              <option value="annual">Annual</option>
+              <option value="termly">Termly</option>
             </select>
           </FieldLabel>
         </div>
         <FieldLabel label="Notes">
           <textarea name="notes" rows={3} defaultValue={sponsor?.notes ?? ""} className={`${fieldClass} h-auto py-2`} />
         </FieldLabel>
-        <ModalFooter pending={pending} submitLabel={sponsor ? "Update Sponsor" : "Add Sponsor"} onClose={onClose} />
+        <ModalFooter pending={pending} submitLabel={sponsor ? "Update Partner" : "Add Partner"} onClose={onClose} />
       </form>
     </Modal>
   );
@@ -3623,7 +3658,7 @@ function SponsorPaymentModal({
   onSubmit: (formData: FormData) => void;
 }) {
   return (
-    <Modal title="Record Sponsor Payment" onClose={onClose}>
+    <Modal title="Record Financial Partner Payment" onClose={onClose}>
       <form
         className="space-y-4"
         onSubmit={(event) => {
@@ -3633,7 +3668,7 @@ function SponsorPaymentModal({
       >
         <input type="hidden" name="sponsor_id" value={sponsor.id} />
         <div className="rounded-lg bg-gray-50 p-3">
-          <p className="text-xs text-gray-500">Sponsor</p>
+          <p className="text-xs text-gray-500">Financial Partner</p>
           <p className="text-sm font-semibold text-gray-800">{sponsor.name}</p>
         </div>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -3641,7 +3676,7 @@ function SponsorPaymentModal({
             <input name="year" type="number" min={2000} max={2100} defaultValue={currentYear} className={fieldClass} />
           </FieldLabel>
           <FieldLabel label="Amount">
-            <input name="amount" type="number" min={1} step="0.01" required className={fieldClass} />
+            <input name="amount" type="text" inputMode="decimal" pattern="[0-9]+(\.[0-9]{1,2})?" required className={`${fieldClass} [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none`} />
           </FieldLabel>
           <FieldLabel label="Payment Method">
             <select name="payment_method" defaultValue="cash" className={fieldClass}>
@@ -3670,14 +3705,16 @@ function SponsorHistoryModal({
   payments,
   currentYear,
   onClose,
+  onEditPayment,
 }: {
   sponsor: Sponsor;
   payments: SponsorPayment[];
   currentYear: number;
   onClose: () => void;
+  onEditPayment: (payment: SponsorPayment) => void;
 }) {
   return (
-    <Modal title="Sponsor Payment History" onClose={onClose}>
+    <Modal title="Financial Partner Payment History" onClose={onClose}>
       <div className="space-y-4">
         <div>
           <h3 className="font-semibold text-gray-900">{sponsor.name}</h3>
@@ -3695,7 +3732,10 @@ function SponsorHistoryModal({
                       <span>{methodLabel(payment.paymentMethod)}</span>
                     </div>
                   </div>
-                  <span className="text-xs text-gray-400">{payment.recordedBy}</span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs text-gray-400">{payment.recordedBy}</span>
+                    <IconButton label="Edit payment amount" icon={Pencil} onClick={() => onEditPayment(payment)} />
+                  </div>
                 </div>
                 {payment.notes ? <p className="mt-2 text-xs text-gray-500">{payment.notes}</p> : null}
               </div>
@@ -3705,6 +3745,43 @@ function SponsorHistoryModal({
           <div className="py-8 text-center text-gray-500">No payments recorded for {currentYear}</div>
         )}
       </div>
+    </Modal>
+  );
+}
+
+function SponsorPaymentAmountModal({
+  sponsor,
+  payment,
+  pending,
+  onClose,
+  onSubmit,
+}: {
+  sponsor: Sponsor;
+  payment: SponsorPayment;
+  pending: boolean;
+  onClose: () => void;
+  onSubmit: (formData: FormData) => void;
+}) {
+  return (
+    <Modal title="Edit Financial Partner Payment" onClose={onClose}>
+      <form
+        className="space-y-4"
+        onSubmit={(event) => {
+          event.preventDefault();
+          onSubmit(new FormData(event.currentTarget));
+        }}
+      >
+        <input type="hidden" name="payment_id" value={payment.id} />
+        <div className="rounded-lg bg-gray-50 p-3">
+          <p className="text-xs text-gray-500">Financial Partner</p>
+          <p className="text-sm font-semibold text-gray-800">{sponsor.name}</p>
+          <p className="mt-1 text-xs text-gray-500">{payment.paymentDate} · {methodLabel(payment.paymentMethod)}</p>
+        </div>
+        <FieldLabel label="Amount">
+          <input name="amount" type="text" inputMode="decimal" pattern="[0-9]+(\.[0-9]{1,2})?" required defaultValue={payment.amount} className={`${fieldClass} [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none`} />
+        </FieldLabel>
+        <ModalFooter pending={pending} submitLabel="Save Amount" onClose={onClose} />
+      </form>
     </Modal>
   );
 }
@@ -3972,6 +4049,16 @@ function methodBadge(method: string) {
     other: "bg-gray-100 text-gray-700",
   };
   return badges[method] ?? "bg-gray-100 text-gray-700";
+}
+
+function sponsorFundTypeLabel(fundType: string) {
+  const labels: Record<string, string> = {
+    one_time: "One Time",
+    monthly: "Monthly",
+    termly: "Termly",
+    annual: "One Time",
+  };
+  return labels[fundType] ?? fundType;
 }
 
 function sponsorStatus(status: string, commitment: number, received: number) {
