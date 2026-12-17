@@ -14,6 +14,7 @@ export const SESSION_COOKIE = "reverence_session";
 type SessionPayload = {
   userId: number;
   sessionVersion?: number;
+  client?: "mobile";
 };
 
 export type PermissionKey =
@@ -69,6 +70,34 @@ export function verifySessionToken(token: string) {
   } catch {
     return null;
   }
+}
+
+/**
+ * Mobile access tokens are stored in the device secure storage rather than a
+ * browser cookie. They stay valid until the person signs out, their account is
+ * disabled, or their session version changes (for example after an admin
+ * revokes existing sessions).
+ */
+export function createMobileAccessToken(userId: number, sessionVersion: number) {
+  return jwt.sign(
+    { userId, sessionVersion, client: "mobile" } satisfies SessionPayload,
+    authSecret(),
+  );
+}
+
+export function verifyMobileAccessToken(token: string) {
+  const payload = verifySessionToken(token);
+
+  if (
+    !payload
+    || payload.client !== "mobile"
+    || !Number.isInteger(payload.userId)
+    || !Number.isInteger(payload.sessionVersion)
+  ) {
+    return null;
+  }
+
+  return payload as Required<SessionPayload>;
 }
 
 export const getCurrentUser = cache(async () => {
