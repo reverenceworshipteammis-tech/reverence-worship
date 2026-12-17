@@ -11,11 +11,15 @@ export function mobileAccessToken(request: Request) {
   return authorization.slice("Bearer ".length).trim() || null;
 }
 
-export async function getMobileUser(request: Request) {
+export function mobileSession(request: Request) {
   const token = mobileAccessToken(request);
   if (!token) return null;
 
-  const payload = verifyMobileAccessToken(token);
+  return verifyMobileAccessToken(token);
+}
+
+export async function getMobileUser(request: Request) {
+  const payload = mobileSession(request);
   if (!payload) return null;
 
   return withDatabaseRetry(() => prisma.user.findFirst({
