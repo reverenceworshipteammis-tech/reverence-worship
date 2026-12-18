@@ -143,6 +143,7 @@ model User {
   communityMembership         CommunityMembership?
   reviewedCommunityGuests     CommunityGuestRequest[]
   notifications               Notification[]
+  mobilePushTokens            MobilePushToken[]
   emailDeliveries             EmailDelivery[]
   passwordResetTokens         PasswordResetToken[]
   probations                  Probation[]                @relation("ProbationMember")
@@ -1307,6 +1308,19 @@ model Notification {
   @@index([userId, readAt, createdAt])
   @@index([sourceType, sourceId])
   @@map("notifications")
+}
+
+model MobilePushToken {
+  id        Int      @id @default(autoincrement())
+  userId    Int      @map("user_id")
+  token     String   @unique
+  platform  String
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("mobile_push_tokens")
 }
 
 model EmailDelivery {

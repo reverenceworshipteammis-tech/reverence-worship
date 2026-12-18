@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { z } from "zod";
 import { isTransientDatabaseError, withDatabaseRetry } from "@/lib/database-retry";
 import { mobileSession } from "@/lib/mobile-auth";
 import { prisma } from "@/lib/prisma";
@@ -23,8 +24,8 @@ export async function GET(request: Request) {
 
   try {
     if (feature === "notifications") {
-      const notifications = await withDatabaseRetry(() => prisma.notification.findMany({ where: { userId: session.userId }, orderBy: { createdAt: "desc" }, take: 50 }));
-      return NextResponse.json({ items: notifications.map((item) => ({ id: item.id, title: item.title, message: item.message, type: item.type, read: Boolean(item.readAt), created_at: item.createdAt.toISOString() })) }, { headers: { "Cache-Control": "no-store" } });
+      const [notifications, unreadCount] = await withDatabaseRetry(() => Promise.all([prisma.notification.findMany({ where: { userId: session.userId }, orderBy: { createdAt: "desc" }, take: 50 }), prisma.notification.count({ where: { userId: session.userId, readAt: null } })]));
+      return NextResponse.json({ unread_count: unreadCount, items: notifications.map((item) => ({ id: item.id, title: item.title, message: item.message, type: item.type, read: Boolean(item.readAt), created_at: item.createdAt.toISOString() })) }, { headers: { "Cache-Control": "no-store" } });
     }
 
     if (feature === "music") {
@@ -55,5 +56,21 @@ export async function GET(request: Request) {
   } catch (error) {
     if (!isTransientDatabaseError(error)) console.error("Mobile member feature failed.", error);
     return NextResponse.json({ message: "This feature is temporarily unavailable. Please try again shortly." }, { status: 503 });
+  }
+}
+
+export async function PATCH(request: Request) {
+  const session = mobileSession(request);
+  if (!session) return NextResponse.json({ message: "Sign-in is required." }, { status: 401 });
+  const parsed = z.object({ notification_id: z.number().int().positive().optional(), mark_all_read: z.boolean().optional() }).safeParse(await request.json());
+  if (!parsed.success || (!parsed.data.notification_id && !parsed.data.mark_all_read)) return NextResponse.json({ message: "Choose a notification to update." }, { status: 400 });
+  try {
+    const user = await withDatabaseRetry(() => prisma.user.findFirst({ where: { id: session.userId, status: "active", sessionVersion: session.sessionVersion }, select: { id: true } }));
+    if (!user) return NextResponse.json({ message: "Sign-in is required." }, { status: 401 });
+    await withDatabaseRetry(() => prisma.notification.updateMany({ where: { userId: user.id, readAt: null, ...(parsed.data.notification_id ? { id: parsed.data.notification_id } : {}) }, data: { readAt: new Date() } }));
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    if (!isTransientDatabaseError(error)) console.error("Mobile notification update failed.", error);
+    return NextResponse.json({ message: "Unable to update notifications." }, { status: 503 });
   }
 }

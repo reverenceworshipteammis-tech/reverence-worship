@@ -22,6 +22,7 @@ import {
   type NotificationTemplateVariables,
 } from "@/lib/notification-rules";
 import { PERMISSION_REQUEST_SUBMITTED_MESSAGE } from "@/lib/permission-notification-copy";
+import { sendMobilePushNotification } from "@/lib/mobile-push";
 import { prisma } from "@/lib/prisma";
 
 type NotifyUsersInput = {
@@ -289,6 +290,13 @@ export async function notifyUsers(input: NotifyUsersInput) {
           })
         : await prisma.notification.create({ data });
       notificationIds.push(notification.id);
+      await sendMobilePushNotification({
+        userId: user.id,
+        notificationId: notification.id,
+        title,
+        body: message,
+        link: input.link,
+      });
     }
 
     if (effectiveChannels.emailEnabled && input.sendEmail !== false && user.email) {

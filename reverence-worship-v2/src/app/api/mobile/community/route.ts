@@ -2,24 +2,52 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { isTransientDatabaseError, withDatabaseRetry } from "@/lib/database-retry";
 import { mobileSession } from "@/lib/mobile-auth";
+import { notifyUsers } from "@/lib/notifications";
 import { prisma } from "@/lib/prisma";
 
-const postSchema = z.object({ body: z.string().trim().min(1).max(4000) });
+const messageBody = z.string().trim().min(1).max(4000);
+const postSchema = z.object({ body: messageBody, reply_to_id: z.number().int().positive().optional() });
+const actionSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("react"), post_id: z.number().int().positive(), kind: z.string().trim().min(1).max(24) }),
+  z.object({ action: z.literal("edit"), post_id: z.number().int().positive(), body: messageBody }),
+  z.object({ action: z.literal("delete"), post_id: z.number().int().positive() }),
+  z.object({ action: z.literal("pin"), post_id: z.number().int().positive() }),
+  z.object({ action: z.literal("unpin") }),
+]);
 
 async function communityUser(request: Request) {
   const session = mobileSession(request); if (!session) return null;
   const user = await withDatabaseRetry(() => prisma.user.findFirst({ where: { id: session.userId, status: "active", sessionVersion: session.sessionVersion }, select: { id: true, roles: { select: { role: { select: { name: true } } } }, communityMembership: { select: { access: true } } } }));
   if (!user || user.communityMembership?.access === "removed") return null;
-  const setting = await withDatabaseRetry(() => prisma.systemSetting.findUnique({ where: { key: "community_admin_only_posting" }, select: { value: true } }));
+  const [posting, reactions] = await withDatabaseRetry(() => prisma.systemSetting.findMany({ where: { key: { in: ["community_admin_only_posting", "community_reactions_disabled"] } }, select: { key: true, value: true } }));
   const admin = user.roles.some(({ role }) => role.name === "admin" || role.name === "super-admin");
-  return { ...user, canWrite: user.communityMembership?.access !== "muted" && (admin || setting?.value !== true) };
+  const muted = user.communityMembership?.access === "muted";
+  return { ...user, admin, canWrite: !muted && (admin || posting?.value !== true), canReact: !muted && reactions?.value !== true };
 }
+
+function pinnedId(value: unknown) {
+  if (typeof value === "number" && Number.isInteger(value)) return value;
+  if (typeof value === "string" && /^\d+$/.test(value)) return Number(value);
+  return null;
+}
+
+function serializePost(item: { id: number; body: string; authorId: number | null; createdAt: Date; editedAt: Date | null; author: { name: string } | null; replyTo: { id: number; body: string; author: { name: string } | null } | null; reactions: { userId: number; kind: string }[]; _count: { comments: number } }, currentUserId: number) {
+  const reactionCounts = item.reactions.reduce<Record<string, number>>((counts, reaction) => { counts[reaction.kind] = (counts[reaction.kind] ?? 0) + 1; return counts; }, {});
+  return { id: item.id, body: item.body, author_id: item.authorId, author: item.author?.name ?? "Community member", created_at: item.createdAt.toISOString(), edited: Boolean(item.editedAt), comments: item._count.comments, reactions: item.reactions.length, reaction_counts: reactionCounts, my_reaction: item.reactions.find((reaction) => reaction.userId === currentUserId)?.kind ?? null, reply_to: item.replyTo ? { id: item.replyTo.id, body: item.replyTo.body, author: item.replyTo.author?.name ?? "Community member" } : null };
+}
+
+const postSelect = { id: true, body: true, authorId: true, createdAt: true, editedAt: true, author: { select: { name: true } }, replyTo: { select: { id: true, body: true, author: { select: { name: true } } } }, reactions: { select: { userId: true, kind: true } }, _count: { select: { comments: true } } } as const;
 
 export async function GET(request: Request) {
   try {
     const user = await communityUser(request); if (!user) return NextResponse.json({ message: "Community Chat is unavailable for this account." }, { status: 403 });
-    const items = await withDatabaseRetry(() => prisma.communityPost.findMany({ where: { deletedAt: null }, orderBy: { createdAt: "desc" }, take: 50, select: { id: true, body: true, createdAt: true, editedAt: true, author: { select: { name: true } }, _count: { select: { comments: true, reactions: true } } } }));
-    return NextResponse.json({ can_write: user.canWrite, items: items.map((item) => ({ id: item.id, body: item.body, author: item.author?.name ?? "Community member", created_at: item.createdAt.toISOString(), edited: Boolean(item.editedAt), comments: item._count.comments, reactions: item._count.reactions })) }, { headers: { "Cache-Control": "no-store" } });
+    const search = new URL(request.url).searchParams.get("q")?.trim();
+    const [items, pinned] = await withDatabaseRetry(async () => {
+      const setting = await prisma.systemSetting.findUnique({ where: { key: "community_pinned_message" }, select: { value: true } });
+      const where = { deletedAt: null, ...(search ? { body: { contains: search, mode: "insensitive" as const } } : {}) };
+      return Promise.all([prisma.communityPost.findMany({ where, orderBy: { createdAt: "desc" }, take: 75, select: postSelect }), setting ? prisma.communityPost.findFirst({ where: { id: pinnedId(setting.value) ?? -1, deletedAt: null }, select: postSelect }) : null]);
+    });
+    return NextResponse.json({ current_user_id: user.id, can_write: user.canWrite, can_react: user.canReact, pinned: pinned ? serializePost(pinned, user.id) : null, items: items.map((item) => serializePost(item, user.id)) }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) { if (!isTransientDatabaseError(error)) console.error("Mobile community read failed.", error); return NextResponse.json({ message: "Unable to load Community Chat." }, { status: 503 }); }
 }
 
@@ -27,7 +55,29 @@ export async function POST(request: Request) {
   try {
     const user = await communityUser(request); if (!user?.canWrite) return NextResponse.json({ message: "Your Community Chat access is read-only." }, { status: 403 });
     const parsed = postSchema.safeParse(await request.json()); if (!parsed.success) return NextResponse.json({ message: "Enter a message up to 4,000 characters." }, { status: 400 });
-    const item = await withDatabaseRetry(() => prisma.communityPost.create({ data: { authorId: user.id, body: parsed.data.body }, include: { author: { select: { name: true } }, _count: { select: { comments: true, reactions: true } } } }));
-    return NextResponse.json({ item: { id: item.id, body: item.body, author: item.author?.name ?? "Community member", created_at: item.createdAt.toISOString(), edited: false, comments: item._count.comments, reactions: item._count.reactions } }, { status: 201 });
+    if (parsed.data.reply_to_id) { const parent = await withDatabaseRetry(() => prisma.communityPost.findFirst({ where: { id: parsed.data.reply_to_id, deletedAt: null }, select: { id: true } })); if (!parent) return NextResponse.json({ message: "That message is no longer available." }, { status: 404 }); }
+    const item = await withDatabaseRetry(() => prisma.communityPost.create({ data: { authorId: user.id, body: parsed.data.body, replyToId: parsed.data.reply_to_id }, select: postSelect }));
+    const recipients = await withDatabaseRetry(() => prisma.user.findMany({ where: { id: { not: user.id }, status: "active", OR: [{ communityMembership: null }, { communityMembership: { is: { access: "active" } } }] }, select: { id: true } }));
+    try {
+      await notifyUsers({ userIds: recipients.map((recipient) => recipient.id), type: "announcement", title: "Community Chat", message: `${item.author?.name ?? "A community member"}: ${item.body}`, link: "/admin/community", sourceType: "community_post", sourceId: item.id, sendEmail: false });
+    } catch (error) { console.error("Community push notification failed.", error); }
+    return NextResponse.json({ item: serializePost(item, user.id) }, { status: 201 });
   } catch (error) { if (!isTransientDatabaseError(error)) console.error("Mobile community post failed.", error); return NextResponse.json({ message: "Unable to send your message." }, { status: 503 }); }
+}
+
+export async function PATCH(request: Request) {
+  try {
+    const user = await communityUser(request); if (!user) return NextResponse.json({ message: "Community Chat is unavailable for this account." }, { status: 403 });
+    const parsed = actionSchema.safeParse(await request.json()); if (!parsed.success) return NextResponse.json({ message: "Invalid message action." }, { status: 400 });
+    const action = parsed.data;
+    if (action.action === "unpin") { if (!user.admin) return NextResponse.json({ message: "Only administrators can unpin messages." }, { status: 403 }); await withDatabaseRetry(() => prisma.systemSetting.deleteMany({ where: { key: "community_pinned_message" } })); return NextResponse.json({ ok: true }); }
+    const item = await withDatabaseRetry(() => prisma.communityPost.findFirst({ where: { id: action.post_id, deletedAt: null }, select: { id: true, authorId: true } }));
+    if (!item) return NextResponse.json({ message: "That message is no longer available." }, { status: 404 });
+    if (action.action === "react") { if (!user.canReact) return NextResponse.json({ message: "Reactions are unavailable for your account." }, { status: 403 }); const existing = await withDatabaseRetry(() => prisma.communityReaction.findUnique({ where: { postId_userId: { postId: item.id, userId: user.id } }, select: { kind: true } })); if (existing?.kind === action.kind) await withDatabaseRetry(() => prisma.communityReaction.delete({ where: { postId_userId: { postId: item.id, userId: user.id } } })); else await withDatabaseRetry(() => prisma.communityReaction.upsert({ where: { postId_userId: { postId: item.id, userId: user.id } }, create: { postId: item.id, userId: user.id, kind: action.kind }, update: { kind: action.kind } })); return NextResponse.json({ ok: true }); }
+    if (action.action === "pin") { if (!user.admin) return NextResponse.json({ message: "Only administrators can pin messages." }, { status: 403 }); await withDatabaseRetry(() => prisma.systemSetting.upsert({ where: { key: "community_pinned_message" }, create: { key: "community_pinned_message", value: item.id, group: "community" }, update: { value: item.id } })); return NextResponse.json({ ok: true }); }
+    if (item.authorId !== user.id && !user.admin) return NextResponse.json({ message: "You can only change your own messages." }, { status: 403 });
+    if (action.action === "edit") { if (!user.canWrite) return NextResponse.json({ message: "Your Community Chat access is read-only." }, { status: 403 }); await withDatabaseRetry(() => prisma.communityPost.update({ where: { id: item.id }, data: { body: action.body, editedAt: new Date() } })); }
+    if (action.action === "delete") await withDatabaseRetry(() => prisma.communityPost.update({ where: { id: item.id }, data: { deletedAt: new Date() } }));
+    return NextResponse.json({ ok: true });
+  } catch (error) { if (!isTransientDatabaseError(error)) console.error("Mobile community action failed.", error); return NextResponse.json({ message: "Unable to update this message." }, { status: 503 }); }
 }
