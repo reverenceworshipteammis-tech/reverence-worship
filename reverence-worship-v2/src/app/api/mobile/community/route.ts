@@ -57,7 +57,7 @@ export async function POST(request: Request) {
     const parsed = postSchema.safeParse(await request.json()); if (!parsed.success) return NextResponse.json({ message: "Enter a message up to 4,000 characters." }, { status: 400 });
     if (parsed.data.reply_to_id) { const parent = await withDatabaseRetry(() => prisma.communityPost.findFirst({ where: { id: parsed.data.reply_to_id, deletedAt: null }, select: { id: true } })); if (!parent) return NextResponse.json({ message: "That message is no longer available." }, { status: 404 }); }
     const item = await withDatabaseRetry(() => prisma.communityPost.create({ data: { authorId: user.id, body: parsed.data.body, replyToId: parsed.data.reply_to_id }, select: postSelect }));
-    const recipients = await withDatabaseRetry(() => prisma.user.findMany({ where: { id: { not: user.id }, status: "active", OR: [{ communityMembership: null }, { communityMembership: { is: { access: "active" } } }] }, select: { id: true } }));
+    const recipients = await withDatabaseRetry(() => prisma.user.findMany({ where: { id: { not: user.id }, status: "active", communityMembership: null }, select: { id: true } }));
     try {
       await notifyUsers({ userIds: recipients.map((recipient) => recipient.id), type: "announcement", title: "Community Chat", message: `${item.author?.name ?? "A community member"}: ${item.body}`, link: "/admin/community", sourceType: "community_post", sourceId: item.id, sendEmail: false });
     } catch (error) { console.error("Community push notification failed.", error); }
