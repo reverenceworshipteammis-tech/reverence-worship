@@ -248,7 +248,8 @@ export function AdminShell({
         void loadNotifications({ silent: true });
       }
     };
-    const interval = window.setInterval(refreshNotifications, 45_000);
+    // Keep the badge current without turning every open admin tab into a frequent API poll.
+    const interval = window.setInterval(refreshNotifications, 5 * 60_000);
     document.addEventListener("visibilitychange", refreshNotifications);
 
     return () => {

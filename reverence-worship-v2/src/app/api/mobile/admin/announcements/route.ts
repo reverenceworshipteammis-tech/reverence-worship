@@ -6,13 +6,20 @@ import { notifyUsers, userIdsForAnnouncement } from "@/lib/notifications";
 import { prisma } from "@/lib/prisma";
 
 const createSchema = z.object({ title: z.string().trim().min(2).max(160), content: z.string().trim().min(2).max(5000), priority: z.enum(["normal", "high", "urgent"]).default("normal") });
+const pageSize = (request: Request) => Math.min(Math.max(Number(new URL(request.url).searchParams.get("limit")) || 30, 1), 50);
+const cursorId = (request: Request) => {
+  const value = Number(new URL(request.url).searchParams.get("cursor"));
+  return Number.isInteger(value) && value > 0 ? value : undefined;
+};
 
 export async function GET(request: Request) {
   const user = await mobileAdminPermission(request, "announcements", "view");
   if (!user) return NextResponse.json({ message: "You do not have permission to view announcements." }, { status: 403 });
   try {
-    const items = await withDatabaseRetry(() => prisma.announcement.findMany({ orderBy: { createdAt: "desc" }, take: 100, select: { id: true, title: true, content: true, status: true, priority: true, targetType: true, createdAt: true, publishedAt: true } }));
-    return NextResponse.json({ items: items.map((item) => ({ ...item, created_at: item.createdAt.toISOString(), published_at: item.publishedAt?.toISOString() ?? null })) }, { headers: { "Cache-Control": "no-store" } });
+    const limit = pageSize(request); const cursor = cursorId(request);
+    const results = await withDatabaseRetry(() => prisma.announcement.findMany({ orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: limit + 1, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}), select: { id: true, title: true, content: true, status: true, priority: true, targetType: true, createdAt: true, publishedAt: true } }));
+    const items = results.slice(0, limit);
+    return NextResponse.json({ items: items.map((item) => ({ ...item, created_at: item.createdAt.toISOString(), published_at: item.publishedAt?.toISOString() ?? null })), next_cursor: results.length > limit ? items.at(-1)?.id ?? null : null }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     if (!isTransientDatabaseError(error)) console.error("Mobile announcement list failed.", error);
     return NextResponse.json({ message: "Unable to load announcements." }, { status: 503 });

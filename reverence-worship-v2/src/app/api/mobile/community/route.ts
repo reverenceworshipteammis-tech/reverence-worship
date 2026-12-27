@@ -14,6 +14,11 @@ const actionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("pin"), post_id: z.number().int().positive() }),
   z.object({ action: z.literal("unpin") }),
 ]);
+const pageSize = (request: Request) => Math.min(Math.max(Number(new URL(request.url).searchParams.get("limit")) || 30, 1), 50);
+const cursorId = (request: Request) => {
+  const value = Number(new URL(request.url).searchParams.get("cursor"));
+  return Number.isInteger(value) && value > 0 ? value : undefined;
+};
 
 async function communityUser(request: Request) {
   const session = mobileSession(request); if (!session) return null;
@@ -42,12 +47,14 @@ export async function GET(request: Request) {
   try {
     const user = await communityUser(request); if (!user) return NextResponse.json({ message: "Community Chat is unavailable for this account." }, { status: 403 });
     const search = new URL(request.url).searchParams.get("q")?.trim();
-    const [items, pinned] = await withDatabaseRetry(async () => {
+    const limit = pageSize(request); const cursor = cursorId(request);
+    const [results, pinned] = await withDatabaseRetry(async () => {
       const setting = await prisma.systemSetting.findUnique({ where: { key: "community_pinned_message" }, select: { value: true } });
       const where = { deletedAt: null, ...(search ? { body: { contains: search, mode: "insensitive" as const } } : {}) };
-      return Promise.all([prisma.communityPost.findMany({ where, orderBy: { createdAt: "desc" }, take: 75, select: postSelect }), setting ? prisma.communityPost.findFirst({ where: { id: pinnedId(setting.value) ?? -1, deletedAt: null }, select: postSelect }) : null]);
+      return Promise.all([prisma.communityPost.findMany({ where, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: limit + 1, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}), select: postSelect }), setting ? prisma.communityPost.findFirst({ where: { id: pinnedId(setting.value) ?? -1, deletedAt: null }, select: postSelect }) : null]);
     });
-    return NextResponse.json({ current_user_id: user.id, can_write: user.canWrite, can_react: user.canReact, pinned: pinned ? serializePost(pinned, user.id) : null, items: items.map((item) => serializePost(item, user.id)) }, { headers: { "Cache-Control": "no-store" } });
+    const items = results.slice(0, limit);
+    return NextResponse.json({ current_user_id: user.id, can_write: user.canWrite, can_react: user.canReact, pinned: pinned ? serializePost(pinned, user.id) : null, items: items.map((item) => serializePost(item, user.id)), next_cursor: results.length > limit ? items.at(-1)?.id ?? null : null }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) { if (!isTransientDatabaseError(error)) console.error("Mobile community read failed.", error); return NextResponse.json({ message: "Unable to load Community Chat." }, { status: 503 }); }
 }
 

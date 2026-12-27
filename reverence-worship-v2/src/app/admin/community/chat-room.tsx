@@ -134,7 +134,9 @@ export function ChatRoom({ messages, archive, query, olderBefore, pinned, settin
     const refresh = () => {
       if (document.visibilityState === "visible" && navigator.onLine) router.refresh();
     };
-    const interval = window.setInterval(refresh, 5000);
+    // Refreshing the entire server-rendered chat page every five seconds is costly on serverless hosting.
+    // Visibility and online events still refresh immediately; active chats poll every 30 seconds.
+    const interval = window.setInterval(refresh, 30_000);
     document.addEventListener("visibilitychange", refresh);
     window.addEventListener("online", refresh);
     return () => {

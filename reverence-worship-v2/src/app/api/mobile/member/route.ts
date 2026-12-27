@@ -16,6 +16,11 @@ function announcementIsForUser(announcement: { targetType: string; targetRoles: 
 }
 
 const date = (value: Date | null) => value?.toISOString().slice(0, 10) ?? null;
+const pageSize = (request: Request) => Math.min(Math.max(Number(new URL(request.url).searchParams.get("limit")) || 30, 1), 50);
+const cursorId = (request: Request) => {
+  const value = Number(new URL(request.url).searchParams.get("cursor"));
+  return Number.isInteger(value) && value > 0 ? value : undefined;
+};
 
 export async function GET(request: Request) {
   const session = mobileSession(request);
@@ -24,8 +29,10 @@ export async function GET(request: Request) {
 
   try {
     if (feature === "notifications") {
-      const [notifications, unreadCount] = await withDatabaseRetry(() => Promise.all([prisma.notification.findMany({ where: { userId: session.userId }, orderBy: { createdAt: "desc" }, take: 50 }), prisma.notification.count({ where: { userId: session.userId, readAt: null } })]));
-      return NextResponse.json({ unread_count: unreadCount, items: notifications.map((item) => ({ id: item.id, title: item.title, message: item.message, type: item.type, read: Boolean(item.readAt), created_at: item.createdAt.toISOString() })) }, { headers: { "Cache-Control": "no-store" } });
+      const limit = pageSize(request); const cursor = cursorId(request);
+      const [results, unreadCount] = await withDatabaseRetry(() => Promise.all([prisma.notification.findMany({ where: { userId: session.userId }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: limit + 1, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}) }), prisma.notification.count({ where: { userId: session.userId, readAt: null } })]));
+      const items = results.slice(0, limit);
+      return NextResponse.json({ unread_count: unreadCount, items: items.map((item) => ({ id: item.id, title: item.title, message: item.message, type: item.type, read: Boolean(item.readAt), created_at: item.createdAt.toISOString() })), next_cursor: results.length > limit ? items.at(-1)?.id ?? null : null }, { headers: { "Cache-Control": "no-store" } });
     }
 
     if (feature === "music") {

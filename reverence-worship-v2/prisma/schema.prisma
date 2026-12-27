@@ -211,6 +211,7 @@ model CommunityPost {
   reactions CommunityReaction[]
   attachment CommunityAttachment?
 
+  @@index([deletedAt, createdAt, id])
   @@index([replyToId])
   @@map("community_posts")
 }
