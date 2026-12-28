@@ -16,7 +16,19 @@ export async function GET(request: Request) {
   if (!user) return NextResponse.json({ message: "You do not have permission to view music." }, { status: 403 });
   try {
     const limit = pageSize(request); const cursor = cursorId(request);
-    const results = await withDatabaseRetry(() => prisma.song.findMany({ orderBy: [{ title: "asc" }, { id: "asc" }], take: limit + 1, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}), select: { id: true, title: true, artist: true, tempo: true, youtubeLink: true, isArchived: true } }));
+    const query = new URL(request.url).searchParams.get("q")?.trim().slice(0, 300);
+    const results = await withDatabaseRetry(() => prisma.song.findMany({
+      where: {
+        OR: query ? [
+          { title: { contains: query, mode: "insensitive" } },
+          { artist: { contains: query, mode: "insensitive" } },
+        ] : undefined,
+      },
+      orderBy: [{ title: "asc" }, { id: "asc" }],
+      take: limit + 1,
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      select: { id: true, title: true, artist: true, tempo: true, youtubeLink: true, isArchived: true },
+    }));
     const items = results.slice(0, limit);
     return NextResponse.json({ items: items.map((item) => ({ id: item.id, title: item.title, artist: item.artist, tempo: item.tempo, youtube_url: item.youtubeLink, archived: item.isArchived })), next_cursor: results.length > limit ? items.at(-1)?.id ?? null : null }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {

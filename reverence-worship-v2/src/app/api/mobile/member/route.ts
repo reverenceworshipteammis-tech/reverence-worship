@@ -51,8 +51,24 @@ export async function GET(request: Request) {
     }
 
     if (feature === "music") {
-      const songs = await withDatabaseRetry(() => prisma.song.findMany({ where: { isArchived: false }, orderBy: { title: "asc" }, take: 100, select: { id: true, title: true, artist: true, tempo: true, youtubeLink: true } }));
-      return NextResponse.json({ items: songs.map((song) => ({ id: song.id, title: song.title, artist: song.artist, tempo: song.tempo, youtube_url: song.youtubeLink })) }, { headers: { "Cache-Control": "no-store" } });
+      const limit = pageSize(request);
+      const cursor = cursorId(request);
+      const query = new URL(request.url).searchParams.get("q")?.trim().slice(0, 300);
+      const results = await withDatabaseRetry(() => prisma.song.findMany({
+        where: {
+          isArchived: false,
+          OR: query ? [
+            { title: { contains: query, mode: "insensitive" } },
+            { artist: { contains: query, mode: "insensitive" } },
+          ] : undefined,
+        },
+        orderBy: [{ title: "asc" }, { id: "asc" }],
+        take: limit + 1,
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+        select: { id: true, title: true, artist: true, tempo: true, youtubeLink: true },
+      }));
+      const songs = results.slice(0, limit);
+      return NextResponse.json({ next_cursor: results.length > limit ? songs.at(-1)?.id ?? null : null, items: songs.map((song) => ({ id: song.id, title: song.title, artist: song.artist, tempo: song.tempo, youtube_url: song.youtubeLink })) }, { headers: { "Cache-Control": "no-store" } });
     }
 
     if (feature === "contributions") {

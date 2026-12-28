@@ -967,3 +967,84 @@ input {
     font-size: 1.2rem;
   }
 }
+
+.mobile-shell {
+  --dock-height: calc(61px + max(8px, env(safe-area-inset-bottom)));
+  padding-bottom: calc(var(--dock-height) + 1rem);
+  overflow-wrap: anywhere;
+}
+
+.mobile-dock {
+  min-height: var(--dock-height);
+  gap: 4px;
+  box-shadow: 0 -4px 18px rgb(30 58 138 / 5%);
+}
+
+.mobile-shell :where(button, a, input, textarea, select) {
+  scroll-margin-block: 5rem 10rem;
+  touch-action: manipulation;
+}
+
+.mobile-shell :is(button, a):focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.mobile-content :where(button, select, input:not([type="radio"], [type="checkbox"], [type="hidden"])) {
+  min-height: 42px;
+}
+
+.mobile-content :where(article, section, form, .grid > *, .flex > div) {
+  min-width: 0;
+}
+
+.mobile-content :is(input, textarea, select) {
+  min-width: 0;
+  max-width: 100%;
+}
+
+@media (max-width: 640px) {
+  .mobile-shell :is(input, select, textarea),
+  .admin-main-content :is(input, select, textarea) {
+    font-size: 16px;
+  }
+
+  .admin-main-content {
+    margin-bottom: calc(90px + env(safe-area-inset-bottom));
+  }
+
+  .admin-top-header > div {
+    gap: 8px;
+  }
+
+  .admin-top-header h1 {
+    font-size: 1rem;
+    overflow-wrap: anywhere;
+  }
+
+  .admin-top-header > div > div:last-child {
+    flex-shrink: 0;
+  }
+
+  .admin-notification-dropdown {
+    position: fixed;
+    inset: 4.5rem 0.75rem auto;
+    width: auto;
+    max-height: calc(100dvh - 11rem);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .admin-main-content :where(input, select, textarea, button, a) {
+    scroll-margin-block: 90px 110px;
+  }
+
+  .admin-main-content :where(.grid > *, .flex > div:not([class*="min-w-"])) {
+    min-width: 0;
+  }
+
+  .admin-main-content :where(.overflow-x-auto) {
+    max-width: 100%;
+    overscroll-behavior-x: contain;
+  }
+}

@@ -1,5 +1,6 @@
 "use client";
 
+import { MobileSearch } from "./mobile-search";
 import { useState } from "react";
 import { ArrowLeft, CalendarDays, CheckCircle2, ChevronRight, ExternalLink, LoaderCircle, Lock } from "lucide-react";
 import { IntercessionQuestionImages } from "@/components/intercession-question-images";
@@ -149,6 +150,8 @@ export function MobileFormsView({
   onSubmittedRefresh: () => Promise<void>;
 }) {
   const [section, setSection] = useState<"available" | "results">("available");
+  const [query, setQuery] = useState("");
+  const visibleForms = forms.filter((form) => form.title.toLowerCase().includes(query.trim().toLowerCase()));
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState("");
   const [openedForm, setOpenedForm] = useState<MobileFormDetailPayload | null>(null);
@@ -522,21 +525,23 @@ export function MobileFormsView({
 
       {section === "available" ? (
         <div className="grid gap-2.5">
-          {forms.map((form) => (
+          <MobileSearch label="Search forms" value={query} onChange={setQuery} />
+          {query && !visibleForms.length ? <p role="status">No matching forms.</p> : null}
+          {visibleForms.map((form) => (
             <button
               key={form.id}
               type="button"
               onClick={() => void openForm(form.id)}
               className="flex w-full items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 text-left shadow-sm transition hover:border-blue-300"
             >
-              <b className="min-w-0 flex-1 truncate text-sm text-slate-900">{form.title}</b>
+              <b className="min-w-0 flex-1 text-sm text-slate-900">{form.title}</b>
               <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${formStatusBadge(form.status)}`}>
                 {form.status_label}
               </span>
               <ChevronRight className="size-4 shrink-0 text-slate-400" />
             </button>
           ))}
-          {!forms.length ? (
+          {!query && !forms.length ? (
             <p className="rounded-2xl border border-dashed border-slate-200 py-8 text-center text-sm text-slate-500">
               No available forms right now.
             </p>

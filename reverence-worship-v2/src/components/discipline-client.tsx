@@ -1855,16 +1855,18 @@ export function DisciplineClient({
                         </div>
                       </div>
                       <div className="flex flex-wrap gap-2">
-                        <button onClick={() => openPermissionModal(permission)} className="rounded-lg border border-gray-200 px-3 py-2 text-gray-600 hover:text-blue-600" title="Edit">
-                          <Edit className="size-4" />
-                        </button>
+                        {permission.status === "pending" && (
+                          <button onClick={() => openPermissionModal(permission)} className="rounded-lg border border-gray-200 px-3 py-2 text-gray-600 hover:text-blue-600" title="Edit">
+                            <Edit className="size-4" />
+                          </button>
+                        )}
                         {canManage && permission.status === "pending" && (
                           <>
                             <button type="button" onClick={() => runPermissionAction(() => approvePermissionRequest(permission.id))} className="grid size-9 place-items-center rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100" title="Approve permission request" aria-label={`Approve permission request for ${permission.userName}`}><CheckCircle2 className="size-4" /></button>
                             <button type="button" onClick={() => rejectPermissionWithReason(permission)} className="grid size-9 place-items-center rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100" title="Reject permission request" aria-label={`Reject permission request for ${permission.userName}`}><XCircle className="size-4" /></button>
                           </>
                         )}
-                        {canManage && <button
+                        {canManage && permission.status === "pending" && <button
                           onClick={() =>
                             setConfirmDialog({
                               title: "Delete permission",

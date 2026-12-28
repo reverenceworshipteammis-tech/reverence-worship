@@ -130,7 +130,7 @@ export function MobilePerformanceView({
 
   return (
     <div className="space-y-4">
-      <form onSubmit={applyFilter} className="grid grid-cols-2 gap-2 rounded-2xl border border-slate-200 bg-slate-50 p-3">
+      <form onSubmit={applyFilter} className="grid grid-cols-1 min-[390px]:grid-cols-2 gap-2 rounded-2xl border border-slate-200 bg-white p-3">
         <label className="grid gap-1 text-[11px] font-semibold text-slate-600">
           From
           <input
@@ -154,7 +154,7 @@ export function MobilePerformanceView({
         <button
           type="submit"
           disabled={busy}
-          className="col-span-2 inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 py-2 text-xs font-bold text-white disabled:opacity-60"
+          className="col-span-full inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 py-2 text-xs font-bold text-white disabled:opacity-60"
         >
           {busy ? <LoaderCircle className="size-3.5 animate-spin" /> : null}
           Apply period
@@ -175,7 +175,7 @@ export function MobilePerformanceView({
                 active ? "border-blue-500 ring-2 ring-blue-100" : "border-slate-200"
               }`}
             >
-              <div className="flex items-center gap-2.5">
+              <div className="flex flex-col items-start gap-2 min-[430px]:flex-row min-[430px]:items-center">
                 <div
                   className="size-11 shrink-0 rounded-full p-[4px]"
                   style={{ background: `conic-gradient(${toneColor(rate)} ${visualRate}%, #e5e7eb 0)` }}
@@ -186,7 +186,7 @@ export function MobilePerformanceView({
                 </div>
                 <div className="min-w-0">
                   <b className="block text-xs text-slate-900">{card.title}</b>
-                  <span className="block truncate text-[10px] text-slate-500">{cardSubtitle(card.type)}</span>
+                  <span className="block text-[11px] text-slate-600">{cardSubtitle(card.type)}</span>
                 </div>
               </div>
             </button>
@@ -195,7 +195,7 @@ export function MobilePerformanceView({
       </div>
 
       {activeType === "contribution" ? (
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid gap-2 min-[400px]:grid-cols-3">
           <div className="rounded-xl border border-slate-200 bg-white p-2.5">
             <p className="text-[10px] text-slate-500">Expected</p>
             <p className="mt-0.5 text-xs font-bold text-slate-900">{rwf(data.metrics.contribution.expected)}</p>

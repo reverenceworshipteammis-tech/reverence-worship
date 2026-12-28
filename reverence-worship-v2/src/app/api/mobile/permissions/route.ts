@@ -11,6 +11,7 @@ import {
   permissionRequestRejectedMessage,
 } from "@/lib/permission-notification-copy";
 import { prisma } from "@/lib/prisma";
+import { deletePendingPermission } from "@/lib/delete-pending-permission";
 import { excludeSuperAdminUserWhere } from "@/lib/system-account-rules";
 
 const requestSchema = z.object({
@@ -356,14 +357,17 @@ export async function PATCH(request: Request) {
     const existing = await withDatabaseRetry(() => prisma.permissionRequest.findFirst({
       where: {
         id: updateData.id,
-        ...(caps.approve ? {} : { userId: user.id, status: "pending" }),
+        ...(caps.approve ? {} : { userId: user.id }),
       },
-      select: { id: true, userId: true },
+      select: { id: true, userId: true, status: true },
     }));
     if (!existing) {
       return NextResponse.json({ message: "Only your own pending request can be edited." }, { status: 403 });
     }
 
+    if (existing.status !== "pending") {
+      return NextResponse.json({ message: "Only pending requests can be edited." }, { status: 409 });
+    }
     const targetUserId = caps.approve && updateData.user_id ? updateData.user_id : existing.userId;
     if (targetUserId !== existing.userId) {
       const eligibleMember = await withDatabaseRetry(() => prisma.user.findFirst({
@@ -379,8 +383,8 @@ export async function PATCH(request: Request) {
       }
     }
 
-    const updatedItem = await withDatabaseRetry(() => prisma.permissionRequest.update({
-      where: { id: existing.id },
+    const [updatedItem] = await withDatabaseRetry(() => prisma.permissionRequest.updateManyAndReturn({
+      where: { id: existing.id, userId: existing.userId, status: "pending" },
       data: {
         userId: targetUserId,
         type: updateData.type,
@@ -390,6 +394,9 @@ export async function PATCH(request: Request) {
       },
       include: permissionInclude,
     }));
+    if (!updatedItem) {
+      return NextResponse.json({ message: "This request has changed. Refresh the list before editing." }, { status: 409 });
+    }
 
     await prisma.activityLog.create({
       data: {
@@ -436,18 +443,10 @@ export async function DELETE(request: Request) {
       return NextResponse.json({ message: "Permission request was not found." }, { status: 404 });
     }
 
-    await withDatabaseRetry(() => prisma.$transaction([
-      prisma.notification.deleteMany({ where: { sourceType: "permission_request", sourceId: parsed.data.id } }),
-      prisma.permissionRequest.delete({ where: { id: parsed.data.id } }),
-    ]));
-    await prisma.activityLog.create({
-      data: {
-        userId: user.id,
-        action: "permission-request.deleted",
-        module: "discipline",
-        metadata: { permissionRequestId: parsed.data.id },
-      },
-    });
+    const deleted = await withDatabaseRetry(() => deletePendingPermission(existing.id, user.id));
+    if (!deleted) {
+      return NextResponse.json({ message: "Only pending permission requests can be deleted." }, { status: 409 });
+    }
     revalidatePath("/admin/discipline");
     return NextResponse.json({ ok: true });
   } catch (error) {

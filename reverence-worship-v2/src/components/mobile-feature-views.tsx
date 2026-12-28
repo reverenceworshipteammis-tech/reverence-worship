@@ -1,7 +1,9 @@
 "use client";
 
+import { MobilePlaylists } from "./mobile-playlists";
+import { MobileSearch } from "./mobile-search";
 import { useState } from "react";
-import { Bell, ChevronRight, ClipboardList, ExternalLink, FileText, Gavel, HandCoins, LoaderCircle, Music, Plus, ShieldCheck } from "lucide-react";
+import { Bell, ChevronRight, ClipboardList, ExternalLink, FileText, Gavel, HandCoins, ListMusic, LoaderCircle, Music, Plus, ShieldCheck } from "lucide-react";
 import type { mobileVisibleFeatures } from "@/lib/mobile-access";
 
 export type AdminDashboardSummary = {
@@ -52,6 +54,14 @@ export function MobileWorkspaceView({
   onOpenTab: (tab: "discipline" | "permission" | "announcements" | "music" | "finance" | "forms") => void;
 }) {
   const webModules = [
+    { show: features.contributions, label: "My contributions", href: "/admin/contributions", copy: "Full contribution history and giving tools." },
+    { show: features.forms, label: "Forms and results", href: "/admin/forms", copy: "Access your forms in the web portal." },
+    { show: true, label: "Community", href: "/admin/community", copy: "Open the full conversation and chat tools." },
+    { show: features.family, label: "My family", href: "/admin/family", copy: "Family members and shared activities." },
+    { show: features.disciplineDpt, label: "Discipline tools", href: "/admin/discipline", copy: "Full attendance and discipline administration." },
+    { show: features.musicDpt || features.playlists, label: "Music library", href: features.musicDpt ? "/admin/music" : "/admin/music?tab=playlist", copy: "Playlists, songs and worship teams." },
+    { show: features.financeDpt, label: "Finance tools", href: "/admin/finance", copy: "Manage payments and financial reports." },
+    { show: features.announcementsManage, label: "Manage announcements", href: "/admin/announcements", copy: "Manage published announcements." },
     { show: features.usersDpt, label: "User Management", href: "/admin/users", copy: "Approve, edit roles, and manage member accounts." },
     { show: features.probationDpt, label: "Probation Monitoring", href: "/admin/probation", copy: "Track probation milestones and approvals." },
     { show: features.socialDpt, label: "Social Fellowship DPT", href: "/admin/social-fellowship", copy: "Families, members, and fellowship tasks." },
@@ -66,7 +76,7 @@ export function MobileWorkspaceView({
     { show: features.disciplineDpt, tab: "discipline" as const, title: "Discipline", copy: "Attendance sessions and discipline records.", icon: <Gavel className="size-5" /> },
     { show: features.disciplineDpt, tab: "permission" as const, title: "Permission Requests", copy: "Review, approve, reject, or create requests.", icon: <ClipboardList className="size-5" /> },
     { show: features.announcementsManage || features.announcements, tab: "announcements" as const, title: "Announcements", copy: features.announcementsManage ? "View and publish announcements." : "Read team announcements.", icon: <Bell className="size-5" /> },
-    { show: features.musicDpt || features.playlists, tab: "music" as const, title: "Music & Songs", copy: features.manageSongs ? "Browse songs and add new ones." : "View worship songs and playlists.", icon: <Music className="size-5" /> },
+    { show: features.musicDpt || features.playlists, tab: "music" as const, title: "Music", copy: features.manageSongs ? "Browse songs and add new ones." : "View worship songs and playlists.", icon: <Music className="size-5" /> },
     { show: features.financeDpt || features.contributions, tab: "finance" as const, title: features.financeDpt ? "Finance Overview" : "My Contributions", copy: features.financeDpt ? "Recent payments and active events." : "Track your annual commitments and payments.", icon: <HandCoins className="size-5" /> },
     { show: features.forms, tab: "forms" as const, title: "Forms", copy: "View active forms and submission status.", icon: <FileText className="size-5" /> },
   ].filter((item) => item.show);
@@ -80,11 +90,15 @@ export function MobileWorkspaceView({
               key={card.key}
               type="button"
               onClick={() => {
-                if (card.key === "discipline") onOpenTab("discipline");
+                if (card.key === "users") window.location.assign("/admin/users");
+                else if (card.key === "discipline") onOpenTab("permission");
                 else if (card.key === "announcements") onOpenTab("announcements");
                 else if (card.key === "music") onOpenTab("music");
                 else if (card.key === "finance") onOpenTab("finance");
-                else if (card.key === "intercession") onOpenTab("forms");
+                else if (card.key === "intercession") {
+                  if (features.forms) onOpenTab("forms");
+                  else window.location.assign("/admin/intercession");
+                }
               }}
               className="rounded-2xl border border-slate-200 bg-white p-3.5 text-left shadow-sm transition hover:border-blue-300"
             >
@@ -122,10 +136,10 @@ export function MobileWorkspaceView({
         <section>
           <h2 className="flex items-center gap-1.5 text-sm font-bold text-slate-900">
             <ShieldCheck className="size-4 text-blue-600" />
-            Full Web Admin Modules
+            Web portal
           </h2>
           <p className="mt-0.5 text-xs text-slate-500">
-            Open these in the web portal using your website sign-in.
+            These tools may require your website sign-in.
           </p>
           <div className="mt-2.5 grid gap-2">
             {webModules.map((mod) => (
@@ -160,6 +174,8 @@ export function MobileAnnouncementsView({
   onCreate: (data: { title: string; content: string; priority: "normal" | "high" | "urgent" }) => Promise<boolean>;
 }) {
   const [title, setTitle] = useState("");
+  const [query, setQuery] = useState("");
+  const visibleItems = items.filter((item) => [item.title, item.content].some((text) => text.toLowerCase().includes(query.trim().toLowerCase())));
   const [content, setContent] = useState("");
   const [priority, setPriority] = useState<"normal" | "high" | "urgent">("normal");
   const [open, setOpen] = useState(false);
@@ -231,7 +247,9 @@ export function MobileAnnouncementsView({
       ) : null}
 
       <div className="grid gap-3">
-        {items.map((item) => (
+        <MobileSearch label="Search announcements" value={query} onChange={setQuery} />
+        {query && !visibleItems.length ? <p role="status">No matching announcements.</p> : null}
+        {visibleItems.map((item) => (
           <article key={item.id} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
             <div className="flex items-start justify-between gap-2">
               <h3 className="text-sm font-bold text-slate-900">{item.title}</h3>
@@ -242,7 +260,7 @@ export function MobileAnnouncementsView({
             <p className="mt-2 whitespace-pre-wrap text-sm leading-5 text-slate-700">{item.content}</p>
           </article>
         ))}
-        {!items.length ? (
+        {!query && !items.length ? (
           <p className="rounded-2xl border border-dashed border-slate-200 py-8 text-center text-sm text-slate-500">
             No announcements right now.
           </p>
@@ -253,17 +271,24 @@ export function MobileAnnouncementsView({
 }
 
 export function MobileMusicView({
+  request,
   canManageSongs,
-  songs,
+  songs, query, onSearch, state, onMore,
   busy,
   onCreateSong,
 }: {
+  request: React.ComponentProps<typeof MobilePlaylists>["request"];
   canManageSongs: boolean;
   songs: SongItem[];
+  query: string;
+  onSearch: (value: string) => void;
+  state: "loading" | "ready" | "failed";
+  onMore?: () => void;
   busy: boolean;
   onCreateSong: (data: { title: string; artist?: string; tempo?: number | null }) => Promise<boolean>;
 }) {
   const [title, setTitle] = useState("");
+  const [section, setSection] = useState<"Playlists" | "Songs">("Playlists");
   const [artist, setArtist] = useState("");
   const [tempo, setTempo] = useState("");
   const [open, setOpen] = useState(false);
@@ -286,6 +311,17 @@ export function MobileMusicView({
 
   return (
     <div className="space-y-4">
+      <div role="group" aria-label="Music library" className="flex rounded-2xl border border-slate-200 bg-white px-2 shadow-sm">
+        {(["Playlists", "Songs"] as const).map((name) => (
+          <button key={name} type="button" aria-pressed={section === name} onClick={() => setSection(name)}
+            className={`flex min-h-12 flex-1 items-center justify-center gap-2 border-b-2 text-sm font-semibold ${section === name ? "border-blue-600 text-blue-700" : "border-transparent text-slate-500"}`}>
+            {name === "Playlists" ? <ListMusic className="size-4" /> : <Music className="size-4" />}
+            {name}
+          </button>
+        ))}
+      </div>
+      <div hidden={section !== "Playlists"}><MobilePlaylists request={request} /></div>
+      {section === "Songs" ? <>
       {canManageSongs ? (
         <div>
           <button
@@ -321,10 +357,12 @@ export function MobileMusicView({
       ) : null}
 
       <div className="grid gap-2.5">
+        <MobileSearch label="Search by song or artist" value={query} onChange={onSearch} />
         {songs.map((song) => (
           <article key={song.id} className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm">
             <div className="min-w-0">
-              <h3 className="truncate text-sm font-bold text-slate-900">{song.title}</h3>
+              <h3 className="text-sm font-bold text-slate-900">{song.title}</h3>
+              {song.archived ? <span className="text-xs text-amber-800">Archived</span> : null}
               <p className="mt-0.5 text-xs text-slate-500">
                 {song.artist || "Worship song"}
                 {song.tempo ? ` · ${song.tempo} BPM` : ""}
@@ -342,12 +380,18 @@ export function MobileMusicView({
             ) : null}
           </article>
         ))}
-        {!songs.length ? (
+        {state === "loading" ? <p role="status" className="text-center text-sm text-slate-600">Loading songs?</p> : onMore ? (
+          <button className="rounded-xl border border-blue-200 bg-white text-sm font-bold text-blue-700" onClick={onMore}>
+            {state === "failed" ? "Couldn?t load songs. Retry" : "Show more songs"}
+          </button>
+        ) : null}
+        {!songs.length && state === "ready" ? (
           <p className="rounded-2xl border border-dashed border-slate-200 py-8 text-center text-sm text-slate-500">
-            No songs available.
+            {query ? "No matching songs." : "No songs available."}
           </p>
         ) : null}
       </div>
+      </> : null}
     </div>
   );
 }
@@ -365,7 +409,7 @@ export function MobileFinanceView({
     <div className="space-y-5">
       {showAdminFinance && adminFinance ? (
         <>
-          <section>
+          <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
             <h2 className="text-sm font-bold text-slate-900">Active Contribution Events</h2>
             <div className="mt-2.5 grid gap-2.5">
               {adminFinance.events.map((event) => (
@@ -381,16 +425,16 @@ export function MobileFinanceView({
             </div>
           </section>
 
-          <section>
+          <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
             <h2 className="text-sm font-bold text-slate-900">Recent Completed Payments</h2>
             <div className="mt-2.5 grid gap-2">
               {adminFinance.payments.map((payment) => (
-                <article key={payment.id} className="flex items-center justify-between rounded-xl border border-slate-200 bg-white p-3">
+                <article key={payment.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
                   <div>
                     <b className="block text-xs text-slate-900">{payment.member}</b>
                     <span className="text-[11px] text-slate-500">{payment.date} · {payment.method}</span>
                   </div>
-                  <b className="text-xs font-bold text-emerald-700">{payment.amount.toLocaleString()} RWF</b>
+                  <b className="text-sm font-bold tabular-nums text-emerald-700">{payment.amount.toLocaleString()} RWF</b>
                 </article>
               ))}
               {!adminFinance.payments.length ? <p className="text-xs text-slate-500">No completed payments found.</p> : null}
@@ -401,11 +445,11 @@ export function MobileFinanceView({
 
       {memberFinance ? (
         <>
-          <section>
+          <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
             <h2 className="text-sm font-bold text-slate-900">My Annual Contributions</h2>
             <div className="mt-2.5 grid gap-2">
               {memberFinance.contributions.map((item) => (
-                <article key={item.id} className="flex items-center justify-between rounded-xl border border-slate-200 bg-white p-3">
+                <article key={item.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
                   <div>
                     <b className="text-sm text-slate-900">Year {item.year}</b>
                     <p className="text-xs capitalize text-slate-500">{item.status}</p>
@@ -417,16 +461,16 @@ export function MobileFinanceView({
             </div>
           </section>
 
-          <section>
+          <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
             <h2 className="text-sm font-bold text-slate-900">My Recent Payments</h2>
             <div className="mt-2.5 grid gap-2">
               {[...memberFinance.payments, ...memberFinance.event_payments].map((item) => (
-                <article key={item.id} className="flex items-center justify-between rounded-xl border border-slate-200 bg-white p-3">
+                <article key={item.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
                   <div>
                     <b className="block text-xs text-slate-900">{item.title}</b>
                     <span className="text-[11px] text-slate-500">{item.date ?? ""} · {item.method}</span>
                   </div>
-                  <span className="text-xs font-bold text-emerald-700">{item.amount.toLocaleString()} RWF</span>
+                  <span className="text-sm font-bold tabular-nums text-emerald-700">{item.amount.toLocaleString()} RWF</span>
                 </article>
               ))}
               {!memberFinance.payments.length && !memberFinance.event_payments.length ? (

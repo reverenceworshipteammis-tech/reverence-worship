@@ -1,7 +1,8 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Image from "next/image";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   BarChart3,
   Bell,
@@ -19,9 +20,8 @@ import {
   Menu,
   MessageCircle,
   Music,
-  Search,
+  LayoutGrid,
   Send,
-  ShieldCheck,
   UserCheck,
   UserRound,
   X,
@@ -64,6 +64,10 @@ import {
   type MobilePermissionCapabilities,
   type MobileRole,
 } from "@/lib/mobile-access";
+
+const BibleReader = dynamic(() => import("@/components/bible-reader").then((module) => module.BibleReader), {
+  loading: () => <p role="status" className="py-8 text-center text-sm text-slate-600">Loading Bible?</p>,
+});
 
 const tokenKey = "reverence_mobile_access_token";
 const pushPromptKey = (userId: number) => `reverence_mobile_push_prompt_seen_${userId}`;
@@ -135,6 +139,9 @@ export function MobileAppClient() {
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<MobileUser | null>(null);
   const [tab, setTab] = useState<Tab>("home");
+  useEffect(() => {
+    if (tab !== "community") window.scrollTo({ top: 0, behavior: "instant" });
+  }, [tab]);
   const [loading, setLoading] = useState(true);
   const [loginBusy, setLoginBusy] = useState(false);
   const [email, setEmail] = useState("");
@@ -145,6 +152,10 @@ export function MobileAppClient() {
     userChoice: Promise<{ outcome: string }>;
   } | null>(null);
   const [notices, setNotices] = useState<Notice[]>([]);
+  const [olderUnread, setOlderUnread] = useState(0);
+  const [chatCursor, setChatCursor] = useState<number | null>(null);
+  const [loadingHistory, setLoadingHistory] = useState(false);
+  const [canPost, setCanPost] = useState(false);
   const [posts, setPosts] = useState<Post[]>([]);
   const [forms, setForms] = useState<FormItem[]>([]);
   const [formResults, setFormResults] = useState<FormResultItem[]>([]);
@@ -158,9 +169,13 @@ export function MobileAppClient() {
   const [disciplineBusy, setDisciplineBusy] = useState(false);
   const [adminSummary, setAdminSummary] = useState<AdminDashboardSummary | null>(null);
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
+  const [catalog, setCatalog] = useState<{ query: string; cursor?: number }>({ query: "" });
+  const [nextSong, setNextSong] = useState<number | null>(null);
+  const [songState, setSongState] = useState<"loading" | "ready" | "failed">("loading");
   const [songs, setSongs] = useState<SongItem[]>([]);
   const [memberFinance, setMemberFinance] = useState<MemberFinanceData | null>(null);
   const [adminFinance, setAdminFinance] = useState<AdminFinanceData | null>(null);
+  const [performanceFailed, setPerformanceFailed] = useState(false);
   const [performanceData, setPerformanceData] = useState<MobilePerformanceData | null>(null);
   const [performanceType, setPerformanceType] = useState<MobilePerformanceType>("attendance");
   const [performanceBusy, setPerformanceBusy] = useState(false);
@@ -168,14 +183,14 @@ export function MobileAppClient() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [notificationsBusy, setNotificationsBusy] = useState(false);
+  const [noticeError, setNoticeError] = useState("");
   const [pushStatus, setPushStatus] = useState<"idle" | "enabled" | "unsupported" | "unavailable">("idle");
   const [pushBusy, setPushBusy] = useState(false);
-  const [pushChecked, setPushChecked] = useState(false);
   const [pushPromptOpen, setPushPromptOpen] = useState(false);
 
   const features = useMemo(() => mobileVisibleFeatures(user ?? {}), [user]);
 
-  const request = async (path: string, options: RequestInit = {}) => {
+  const request = useCallback(async (path: string, options: RequestInit = {}) => {
     const response = await fetch(path, {
       ...options,
       headers: {
@@ -193,7 +208,7 @@ export function MobileAppClient() {
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(messageFrom(payload, "Something went wrong. Please try again."));
     return payload;
-  };
+  }, [token]);
 
   useEffect(() => {
     let active = true;
@@ -287,10 +302,19 @@ export function MobileAppClient() {
     }
 
     fetchJson("/api/mobile/member?feature=notifications&limit=20")
-      .then((data) => { if (active) setNotices(data.items ?? []); })
+      .then((data) => {
+        if (!active) return;
+        const items: Notice[] = data.items ?? [];
+        setNotices(items);
+        setOlderUnread(Math.max(0, (data.unread_count ?? 0) - items.filter((item) => !item.read).length));
+      })
       .catch(() => undefined);
     fetchJson("/api/mobile/community?limit=20")
-      .then((data) => { if (active) setPosts(data.items ?? []); })
+      .then((data) => { if (active) {
+        setPosts(data.items ?? []);
+        setCanPost(data.can_write === true);
+        setChatCursor(data.next_cursor ?? null);
+      } })
       .catch(() => undefined);
 
     if (roleFeatures.forms) {
@@ -336,16 +360,6 @@ export function MobileAppClient() {
         .catch(() => undefined);
     }
 
-    if (roleFeatures.musicDpt) {
-      fetchJson("/api/mobile/admin/music")
-        .then((data) => { if (active) setSongs(data.items ?? []); })
-        .catch(() => undefined);
-    } else if (roleFeatures.playlists) {
-      fetchJson("/api/mobile/member?feature=music")
-        .then((data) => { if (active) setSongs(data.items ?? []); })
-        .catch(() => undefined);
-    }
-
     if (roleFeatures.contributions) {
       fetchJson("/api/mobile/member?feature=contributions")
         .then((data) => { if (active) setMemberFinance(data); })
@@ -358,33 +372,25 @@ export function MobileAppClient() {
     }
     if (roleFeatures.performance) {
       fetchJson("/api/mobile/member?feature=performance")
-        .then((data) => { if (active) setPerformanceData(data); })
-        .catch(() => undefined);
+        .then((data) => { if (active) { setPerformanceData(data); setPerformanceFailed(false); } })
+        .catch(() => { if (active) setPerformanceFailed(true); });
     }
 
-    setPushChecked(false);
     if ("PushManager" in window && "serviceWorker" in navigator) {
       navigator.serviceWorker.ready
         .then((registration) => registration.pushManager.getSubscription())
         .then((subscription) => {
-          if (active && subscription) setPushStatus("enabled");
+          if (!active) return;
+          if (subscription) setPushStatus("enabled");
+          else if (!window.localStorage.getItem(pushPromptKey(user.id))) setPushPromptOpen(true);
         })
-        .catch(() => undefined)
-        .finally(() => { if (active) setPushChecked(true); });
-    } else {
-      setPushChecked(true);
+        .catch(() => undefined);
     }
 
     return () => { active = false; };
     // Loading happens once after a valid mobile session is restored.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token, user?.id]);
-
-  useEffect(() => {
-    if (!user || !pushChecked || pushStatus !== "idle") return;
-    if (window.localStorage.getItem(pushPromptKey(user.id))) return;
-    setPushPromptOpen(true);
-  }, [pushChecked, pushStatus, user]);
 
   async function refreshAdminSummary() {
     if (!features.hasAdminWorkspace) return;
@@ -420,6 +426,20 @@ export function MobileAppClient() {
   function signInWithGoogle() {
     const query = new URLSearchParams({ next: "/app?mobile_google=1" });
     window.location.assign(`/api/auth/google?${query.toString()}`);
+  }
+
+  async function loadEarlierPosts() {
+    if (!chatCursor || loadingHistory) return;
+    setLoadingHistory(true);
+    try {
+      const data = await request("/api/mobile/community?limit=20&cursor=" + chatCursor);
+      setPosts((current) => [...current, ...data.items]);
+      setChatCursor(data.next_cursor ?? null);
+    } catch {
+      setError("Couldn?t load earlier messages. Please try again.");
+    } finally {
+      setLoadingHistory(false);
+    }
   }
 
   async function sendPost(event: React.FormEvent<HTMLFormElement>) {
@@ -572,6 +592,37 @@ export function MobileAppClient() {
     }
   }
 
+  function findSongs(query: string, cursor?: number) {
+    setSongState("loading");
+    if (!cursor) setSongs([]);
+    setCatalog({ query, cursor });
+  }
+
+  useEffect(() => {
+    if (!token || tab !== "music" || !(features.musicDpt || features.playlists)) return;
+    const controller = new AbortController();
+    const params = new URLSearchParams({ q: catalog.query.trim(), limit: "30" });
+    if (catalog.cursor) params.set("cursor", String(catalog.cursor));
+    const path = features.musicDpt ? "/api/mobile/admin/music?" : "/api/mobile/member?feature=music&";
+    const timer = window.setTimeout(async () => {
+      try {
+        const data = await request(path + params, { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        setSongs((current) => catalog.cursor
+          ? [...current.filter((song) => !data.items.some((item: SongItem) => item.id === song.id)), ...data.items]
+          : data.items);
+        setNextSong(data.next_cursor);
+        setSongState("ready");
+      } catch {
+        if (!controller.signal.aborted) setSongState("failed");
+      }
+    }, catalog.query && !catalog.cursor ? 250 : 0);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [tab, catalog, token, features.musicDpt, features.playlists, request]);
+
   async function createSong(data: { title: string; artist?: string; tempo?: number | null }) {
     setFeatureBusy(true);
     setError("");
@@ -580,7 +631,7 @@ export function MobileAppClient() {
         method: "POST",
         body: JSON.stringify(data),
       });
-      if (result.item) setSongs((current) => [result.item, ...current]);
+      if (result.item) findSongs(data.title);
       await refreshAdminSummary();
       return true;
     } catch (reason) {
@@ -598,6 +649,15 @@ export function MobileAppClient() {
       return;
     }
     setError("On iPhone: tap Share, then Add to Home Screen. On Android: use your browser menu and choose Install app.");
+  }
+
+  async function retryPerformance() {
+    setPerformanceFailed(false);
+    try {
+      setPerformanceData(await request("/api/mobile/member?feature=performance"));
+    } catch {
+      setPerformanceFailed(true);
+    }
   }
 
   async function filterPerformanceRange(from: string, to: string) {
@@ -660,25 +720,32 @@ export function MobileAppClient() {
   }
 
   async function markNoticeRead(notificationId: number) {
+    setNoticeError("");
     setNotices((current) =>
       current.map((item) => (item.id === notificationId ? { ...item, read: true } : item)),
     );
     await request("/api/mobile/member", {
       method: "PATCH",
+      keepalive: true,
       body: JSON.stringify({ notification_id: notificationId }),
-    }).catch(() => undefined);
+    }).catch(() => {
+      setNotices((current) => current.map((item) => item.id === notificationId ? { ...item, read: false } : item));
+      setNoticeError("Couldn’t mark this notification as read. Please try again.");
+    });
   }
 
   async function markAllNoticesRead() {
     setNotificationsBusy(true);
-    setNotices((current) => current.map((item) => ({ ...item, read: true })));
+    setNoticeError("");
     try {
       await request("/api/mobile/member", {
         method: "PATCH",
         body: JSON.stringify({ mark_all_read: true }),
       });
+      setOlderUnread(0);
+      setNotices((current) => current.map((item) => ({ ...item, read: true })));
     } catch {
-      // Optimistic update already applied; ignore transient failure.
+      setNoticeError("Couldn’t mark all as read. Please try again.");
     } finally {
       setNotificationsBusy(false);
     }
@@ -704,8 +771,7 @@ export function MobileAppClient() {
   function openNotice(notice: Notice) {
     setNotificationsOpen(false);
     setPushPromptOpen(false);
-    setPushChecked(false);
-    setPushStatus("idle");
+
     if (!notice.read) void markNoticeRead(notice.id);
     const targetTab = resolveNoticeTab(notice);
     if (targetTab) setTab(targetTab);
@@ -716,6 +782,22 @@ export function MobileAppClient() {
     setToken(null);
     setUser(null);
     setAdminSummary(null);
+    setCanPost(false);
+    setChatCursor(null);
+    setCommunityText("");
+    setPosts([]);
+    setNotices([]);
+    setOlderUnread(0);
+    setNoticeError("");
+    setMemberFinance(null);
+    setAdminFinance(null);
+    setDisciplineData(null);
+    setAnnouncements([]);
+    setPerformanceFailed(false);
+    findSongs("");
+    setMenuOpen(false);
+    setPushPromptOpen(false);
+    setPushStatus("idle");
     setPermissions([]);
     setPermissionUsers([]);
     setPerformanceData(null);
@@ -862,7 +944,7 @@ export function MobileAppClient() {
     performance: { title: "My Performance", subtitle: "Attendance, communication, discipline, and contribution." },
     workspace: { title: "Role Workspace", subtitle: "Tools and modules available for your role." },
     announcements: { title: "Announcements", subtitle: "Ministry updates and team notices." },
-    music: { title: "Music & Songs", subtitle: "Songs and worship repertoire." },
+    music: { title: "Music", subtitle: "Browse worship playlists and songs." },
     finance: { title: features.financeDpt ? "Finance" : "My Contributions", subtitle: "Contributions and payment records." },
     forms: { title: "Forms", subtitle: "Active spiritual forms and commitments." },
     profile: { title: "Profile", subtitle: "Your Reverence account, roles, and preferences." },
@@ -870,26 +952,26 @@ export function MobileAppClient() {
 
   return (
     <main className="min-h-dvh bg-slate-100 text-slate-900">
-      <div className="mx-auto min-h-dvh max-w-md bg-white pb-24 shadow-2xl shadow-slate-950/10">
+      <div className="mobile-shell mx-auto min-h-dvh max-w-md bg-slate-50 shadow-2xl shadow-slate-950/10">
         {tab !== "home" ? (
-          <header className="border-b border-slate-100 bg-white px-5 py-4">
+          <header inert={menuOpen} className="border-b border-blue-100 bg-linear-to-r from-white to-blue-50 px-4 py-4">
             <div className="flex items-center gap-3">
               <button
                 onClick={() => setMenuOpen(true)}
-                className="grid size-9 place-items-center rounded-xl bg-blue-50 text-blue-800"
+                className="grid size-11 shrink-0 place-items-center rounded-2xl bg-blue-700 text-white shadow-sm"
                 aria-label="Open menu"
               >
                 <Menu className="size-5" />
               </button>
               <div>
-                <h1 className="text-[22px] font-bold">{headerTitles[tab].title}</h1>
-                <p className="mt-1 text-[11px] text-slate-500">{headerTitles[tab].subtitle}</p>
+                <h1 className="text-xl font-bold tracking-tight text-blue-950">{headerTitles[tab].title}</h1>
+                <p className="mt-0.5 text-xs leading-4 text-slate-600">{headerTitles[tab].subtitle}</p>
               </div>
             </div>
           </header>
         ) : null}
 
-        <section className={tab === "home" ? "" : "px-5 py-5"}>
+        <section inert={menuOpen} className={tab === "home" ? "" : "mobile-content px-3 py-4 min-[375px]:px-4"}>
           {error ? (
             <div className="mb-4 flex items-start justify-between gap-2 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-800">
               <p>{error}</p>
@@ -903,12 +985,14 @@ export function MobileAppClient() {
             <HomeView
               user={user}
               features={features}
-              adminSummary={adminSummary}
               performanceData={performanceData}
+              performanceFailed={performanceFailed}
               pendingPermissionsCount={pendingPermissionsCount}
               notices={notices}
+              olderUnread={olderUnread}
               notificationsOpen={notificationsOpen}
               notificationsBusy={notificationsBusy}
+              noticeError={noticeError}
               onToggleNotifications={() => setNotificationsOpen((current) => !current)}
               onCloseNotifications={() => setNotificationsOpen(false)}
               onOpenNotice={openNotice}
@@ -929,12 +1013,15 @@ export function MobileAppClient() {
             />
           ) : null}
 
-          {tab === "bible" ? <BibleView /> : null}
+          {tab === "bible" && features.bible ? <BibleReader /> : null}
 
           {tab === "community" ? (
             <CommunityView
               userId={user.id}
               posts={posts}
+              canPost={canPost}
+              loadEarlier={chatCursor ? loadEarlierPosts : undefined}
+              loadingEarlier={loadingHistory}
               text={communityText}
               busy={communityBusy}
               onText={setCommunityText}
@@ -967,7 +1054,12 @@ export function MobileAppClient() {
             />
           ) : null}
 
-          {tab === "performance" ? (
+          {tab === "performance" && performanceFailed ? (
+            <div role="alert" className="rounded-2xl border border-slate-200 bg-white p-5 text-center text-sm">
+              <p>Couldn?t load your performance.</p>
+              <button onClick={retryPerformance} className="mt-3 rounded-xl bg-blue-700 px-5 font-bold text-white">Try again</button>
+            </div>
+          ) : tab === "performance" ? (
             <MobilePerformanceView
               data={performanceData}
               activeType={performanceType}
@@ -996,8 +1088,14 @@ export function MobileAppClient() {
 
           {tab === "music" ? (
             <MobileMusicView
+              request={request}
               canManageSongs={features.manageSongs}
               songs={songs}
+              query={catalog.query}
+              onSearch={findSongs}
+              state={songState}
+              onMore={songState === "failed" ? () => findSongs(catalog.query, catalog.cursor)
+                : nextSong ? () => findSongs(catalog.query, nextSong) : undefined}
               busy={featureBusy}
               onCreateSong={createSong}
             />
@@ -1044,7 +1142,7 @@ export function MobileAppClient() {
           />
         ) : null}
 
-        <nav className="fixed inset-x-0 bottom-0 z-20 mx-auto flex max-w-md justify-around border-t border-slate-200 bg-white px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2">
+        <nav inert={menuOpen} aria-label="Main" className="mobile-dock fixed inset-x-0 bottom-0 z-20 mx-auto flex max-w-md justify-around border-t border-slate-200 bg-white px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2">
           <NavButton active={tab === "home"} onClick={() => setTab("home")} icon={<Home />} label="Home" />
           <NavButton
             active={tab === "community"}
@@ -1052,8 +1150,8 @@ export function MobileAppClient() {
             icon={<MessageCircle />}
             label="Chats"
           />
-          <NavButton active={tab === "bible"} onClick={() => setTab("bible")} icon={<BookOpen />} label="Bible" />
-          <NavButton active={menuOpen} onClick={() => setMenuOpen(true)} icon={<Menu />} label="More" />
+          {features.forms ? <NavButton active={tab === "forms"} onClick={() => setTab("forms")} icon={<FileText />} label="Forms" /> : null}
+          <NavButton active={menuOpen || !["home", "community", "forms"].includes(tab)} onClick={() => setMenuOpen(true)} icon={<Menu />} label="More" />
         </nav>
 
         {menuOpen ? (
@@ -1088,7 +1186,8 @@ function NavButton({
   return (
     <button
       onClick={onClick}
-      className={`grid min-w-16 place-items-center gap-1 rounded-xl px-2 py-1 text-[11px] font-semibold ${active ? "text-blue-600" : "text-slate-400"}`}
+      aria-current={active ? "page" : undefined}
+      className={`grid min-h-13 flex-1 place-items-center gap-1 rounded-2xl px-2 py-1 text-xs font-semibold ${active ? "bg-blue-50 text-blue-700" : "text-slate-600"}`}
     >
       {icon}
       <span>{label}</span>
@@ -1156,12 +1255,14 @@ function NoticeIcon({ type }: { type?: string }) {
 function HomeView({
   user,
   features,
-  adminSummary,
   performanceData,
+  performanceFailed,
   pendingPermissionsCount,
   notices,
+  olderUnread,
   notificationsOpen,
   notificationsBusy,
+  noticeError,
   onToggleNotifications,
   onCloseNotifications,
   onOpenNotice,
@@ -1173,12 +1274,14 @@ function HomeView({
 }: {
   user: MobileUser;
   features: ReturnType<typeof mobileVisibleFeatures>;
-  adminSummary: AdminDashboardSummary | null;
   performanceData: MobilePerformanceData | null;
+  performanceFailed: boolean;
   pendingPermissionsCount: number;
   notices: Notice[];
+  olderUnread: number;
   notificationsOpen: boolean;
   notificationsBusy: boolean;
+  noticeError: string;
   onToggleNotifications: () => void;
   onCloseNotifications: () => void;
   onOpenNotice: (notice: Notice) => void;
@@ -1218,7 +1321,15 @@ function HomeView({
     features.bible ? { icon: <BookOpen />, label: "Read Bible", click: () => onNavigate("bible") } : null,
   ].filter((item): item is NonNullable<typeof item> => item !== null);
 
-  const unreadCount = notices.filter((notice) => !notice.read).length;
+  const [preview, setPreview] = useState<Notice | null>(null);
+  const unreadNotices = notices.filter((notice) => !notice.read);
+  const unreadCount = olderUnread + unreadNotices.length;
+  function showNotifications(notice?: Notice) {
+    const selected = notice ?? (unreadCount === 1 ? unreadNotices[0] : null);
+    setPreview(selected);
+    if (selected) onMarkNoticeRead(selected.id);
+    onToggleNotifications();
+  }
 
   return (
     <article className="relative min-h-full bg-[#f3f6ff] pb-6">
@@ -1245,14 +1356,14 @@ function HomeView({
           />
           <button
             type="button"
-            onClick={onToggleNotifications}
+            onClick={() => notificationsOpen ? onCloseNotifications() : showNotifications()}
             className="relative ml-auto rounded-full p-1 text-white transition hover:bg-white/15"
-            aria-label="Notifications"
+            aria-label={unreadCount ? `Notifications, ${unreadCount} unread` : `Notifications, ${notices.length} recent, none unread`}
             aria-expanded={notificationsOpen}
           >
             <Bell className="size-5" />
-            {unreadCount ? (
-              <i className="absolute -right-1 -top-1 grid size-4 place-items-center rounded-full bg-rose-500 text-[9px] font-bold not-italic ring-2 ring-[#07449c]">
+            {unreadCount > 0 ? (
+              <i className="absolute -right-1 -top-1 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-red-600 px-1 text-[10px] font-bold not-italic leading-none text-white ring-2 ring-[#07449c]">
                 {unreadCount > 9 ? "9+" : unreadCount}
               </i>
             ) : null}
@@ -1277,16 +1388,6 @@ function HomeView({
                 ) : null}
               </div>
               <div className="flex items-center gap-2">
-                {unreadCount > 0 ? (
-                  <button
-                    type="button"
-                    disabled={notificationsBusy}
-                    onClick={onMarkAllNoticesRead}
-                    className="text-xs font-semibold text-blue-600 hover:text-blue-800 disabled:opacity-50"
-                  >
-                    Mark all read
-                  </button>
-                ) : null}
                 <button
                   type="button"
                   onClick={onCloseNotifications}
@@ -1298,14 +1399,38 @@ function HomeView({
               </div>
             </div>
 
-            <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
-              {notices.length ? (
-                notices.map((notice) => (
+            <div className="flex items-center justify-between gap-2 border-b border-slate-100 bg-slate-50 px-4 py-1">
+              <span role="status" className="text-xs font-medium text-slate-600">
+                {notificationsBusy ? "Saving…" : unreadCount ? "" : notices.length ? "All read" : ""}
+              </span>
+              <button
+                type="button"
+                disabled={notificationsBusy || !unreadCount}
+                onClick={onMarkAllNoticesRead}
+                className="min-h-10 text-xs font-semibold text-blue-700 hover:underline disabled:opacity-50"
+              >
+                Mark all as read
+              </button>
+            </div>
+            {noticeError ? (
+              <p role="alert" className="px-4 py-2 text-xs text-red-700">{noticeError}</p>
+            ) : null}
+            <div className="max-h-[min(20rem,calc(100dvh-16rem))] overflow-y-auto overscroll-contain divide-y divide-slate-100">
+              {preview ? (
+                <button
+                  type="button"
+                  className="block w-full px-4 py-3 text-left"
+                  onClick={() => onOpenNotice({ ...preview, read: true })}
+                >
+                  <b className="block text-sm text-blue-950">{preview.title}</b>
+                  <span className="mt-1 block whitespace-pre-wrap break-words text-xs leading-5 text-slate-700">{preview.message}</span>
+                </button>
+              ) : null}
+              {unreadNotices.length ? (
+                unreadNotices.map((notice) => (
                   <div
                     key={notice.id}
-                    className={`relative flex items-start gap-3 px-4 py-3 transition ${
-                      notice.read ? "bg-white" : "bg-blue-50/70"
-                    }`}
+                    className="relative flex items-start gap-3 bg-blue-50/70 px-4 py-3 transition"
                   >
                     <button
                       type="button"
@@ -1322,25 +1447,23 @@ function HomeView({
                           {formatNoticeTimeAgo(notice.created_at)}
                         </span>
                       </span>
-                      {!notice.read ? <span className="mt-1.5 size-2 shrink-0 rounded-full bg-blue-600" /> : null}
+                      <span className="mt-1.5 size-2 shrink-0 rounded-full bg-blue-600" />
                     </button>
-                    {!notice.read ? (
-                      <button
-                        type="button"
-                        onClick={() => onMarkNoticeRead(notice.id)}
-                        aria-label={`Mark ${notice.title} as read`}
-                        title="Mark as read"
-                        className="shrink-0 rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                      >
-                        <X className="size-3.5" />
-                      </button>
-                    ) : null}
+                    <button
+                      type="button"
+                      onClick={() => onMarkNoticeRead(notice.id)}
+                      aria-label={`Mark ${notice.title} as read`}
+                      title="Mark as read"
+                      className="shrink-0 rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                    >
+                      <X className="size-3.5" />
+                    </button>
                   </div>
                 ))
-              ) : (
+              ) : preview ? null : (
                 <div className="px-5 py-8 text-center text-slate-400">
                   <Bell className="mx-auto mb-2 size-7 opacity-50" />
-                  <p className="text-xs font-medium">No notifications</p>
+                  <p className="text-xs font-medium">{olderUnread ? "Only older unread notifications remain" : "No unread notifications"}</p>
                 </div>
               )}
             </div>
@@ -1358,47 +1481,11 @@ function HomeView({
         ) : null}
       </header>
 
-      <main className="px-[13px] pt-3">
-        <RollingNotification notices={notices} onOpen={onToggleNotifications} />
+      <RollingNotification notices={unreadNotices} onOpen={showNotifications} />
 
-        {features.hasAdminWorkspace && adminSummary?.cards.length ? (
-          <section className="mt-3 rounded-[15px] border border-blue-100 bg-white px-3 py-2.5 shadow-sm shadow-blue-950/10">
-            <div className="flex items-center justify-between">
-              <h2 className="text-[13px] font-bold">
-                <span className="mr-1 text-blue-600">◆</span>
-                Admin updates
-              </h2>
-              <button
-                onClick={onMenu}
-                className="inline-flex items-center gap-0.5 text-[10px] font-bold text-blue-700"
-              >
-                All tools <ChevronRight className="size-3" />
-              </button>
-            </div>
-            <div className="mt-2 flex gap-2 overflow-x-auto pb-0.5">
-              {adminSummary.cards.slice(0, 4).map((card) => (
-                <button
-                  key={card.key}
-                  onClick={() => {
-                    if (card.key === "discipline") onNavigate("permission");
-                    else if (card.key === "announcements") onNavigate("announcements");
-                    else if (card.key === "music") onNavigate("music");
-                    else if (card.key === "finance") onNavigate("finance");
-                    else if (card.key === "intercession") onNavigate("forms");
-                    else onMenu();
-                  }}
-                  className="min-w-[108px] rounded-xl bg-blue-50/70 px-2.5 py-2 text-left hover:bg-blue-100"
-                >
-                  <b className="block text-sm font-extrabold text-blue-700">{card.value}</b>
-                  <span className="mt-0.5 block line-clamp-1 text-[9px] font-semibold text-slate-600">{card.label}</span>
-                </button>
-              ))}
-            </div>
-          </section>
-        ) : null}
-
+      <main className="flow-root px-[13px]">
         {features.performance ? (
-          <section className="mt-3 rounded-[15px] bg-white p-3 shadow-lg shadow-blue-950/10">
+          <section className="mt-3 rounded-[15px] bg-white p-3 shadow-sm ring-1 ring-blue-950/5">
             <div className="flex items-center justify-between">
               <h2 className="text-[13px] font-bold">
                 <span className="mr-1 text-blue-600">◫</span>
@@ -1407,12 +1494,16 @@ function HomeView({
               <button
                 type="button"
                 onClick={() => onOpenPerformance("attendance")}
-                className="inline-flex items-center gap-0.5 rounded-lg bg-blue-50 px-2 py-1 text-[9px] font-bold text-blue-800"
+                className="inline-flex items-center gap-0.5 rounded-lg bg-blue-50 px-2 py-1 text-[11px] font-bold text-blue-800"
               >
                 View details <ChevronRight className="size-3" />
               </button>
             </div>
-            <div className="mt-3 grid grid-cols-4">
+            {!performanceData ? (
+              <p role="status" className="mt-3 text-xs text-slate-600">
+                {performanceFailed ? "Scores unavailable. Open details to retry." : "Loading scores?"}
+              </p>
+            ) : <div className="mt-3 grid grid-cols-2 gap-y-3 min-[360px]:grid-cols-4">
               {(
                 [
                   {
@@ -1460,16 +1551,16 @@ function HomeView({
                   <span className={`grid size-11 place-items-center rounded-full border-[5px] text-[10px] font-extrabold ${metric.style}`}>
                     {metric.value}
                   </span>
-                  <b className="mt-1 text-[8px] text-slate-700">{metric.label}</b>
-                  <small className="text-[8px] text-slate-500">{metric.sub}</small>
+                  <b className="mt-1 text-[10px] text-slate-700">{metric.label}</b>
+                  <small className="text-[10px] text-slate-500">{metric.sub}</small>
                 </button>
               ))}
-            </div>
+            </div>}
           </section>
         ) : null}
 
         {quickActions.length ? (
-          <section className="mt-3 rounded-2xl bg-white p-3 shadow-lg shadow-blue-950/10">
+          <section className="mt-3 rounded-2xl bg-white p-3 shadow-sm ring-1 ring-blue-950/5">
             <div className="flex items-center justify-between">
               <h2 className="text-[13px] font-bold">
                 <span className="mr-1 text-blue-600">✦</span>
@@ -1482,17 +1573,17 @@ function HomeView({
                 See More →
               </button>
             </div>
-            <div className="mt-3 grid grid-cols-3 gap-x-3 gap-y-4">
+            <div className="mt-4 grid grid-cols-2 gap-x-1 gap-y-4 min-[360px]:grid-cols-3">
               {quickActions.map((action) => (
                 <button
                   key={action.label}
                   onClick={action.click}
                   className="grid place-items-center text-center"
                 >
-                  <span className="grid size-14 place-items-center rounded-2xl border border-slate-200 bg-white text-blue-900 shadow-sm">
+                  <span className="grid size-13 place-items-center rounded-2xl bg-blue-50 text-blue-700 ring-1 ring-blue-100">
                     {action.icon}
                   </span>
-                  <b className="mt-1.5 text-[10px] font-semibold text-slate-700">{action.label}</b>
+                  <b className="mt-2 text-[11px] font-semibold text-slate-700">{action.label}</b>
                 </button>
               ))}
             </div>
@@ -1503,7 +1594,7 @@ function HomeView({
   );
 }
 
-function RollingNotification({ notices, onOpen }: { notices: Notice[]; onOpen: () => void }) {
+function RollingNotification({ notices, onOpen }: { notices: Notice[]; onOpen: (notice: Notice) => void }) {
   const [index, setIndex] = useState(0);
   const items = notices.slice(0, 5);
   const activeIndex = items.length ? index % items.length : 0;
@@ -1519,22 +1610,23 @@ function RollingNotification({ notices, onOpen }: { notices: Notice[]; onOpen: (
 
   return (
     <button
-      onClick={onOpen}
-      className="w-full rounded-[14px] border-l-[3px] border-amber-400 bg-white p-3 text-left shadow-lg shadow-blue-950/10"
+      onClick={() => onOpen(notice)}
+      type="button"
+      className="relative -mt-[28px] block w-full rounded-b-[28px] bg-white px-[18px] pt-[40px] pb-3 text-left shadow-[0_5px_16px_rgba(15,52,120,0.09)] transition-colors active:bg-blue-50 focus-visible:outline-2 focus-visible:outline-blue-600"
     >
       <span className="flex items-center gap-3">
-        <span className="grid size-9 place-items-center rounded-xl bg-amber-100 text-amber-600">
-          <Bell className="size-4" />
+        <span className="grid size-10 shrink-0 place-items-center rounded-full bg-amber-50 text-amber-700 ring-1 ring-inset ring-amber-200">
+          <Bell className="size-[18px]" />
         </span>
         <span className="min-w-0 flex-1">
-          <small className="block text-[8px] font-bold tracking-[.75px] text-amber-600">NOTIFICATION</small>
-          <b className="block text-xs text-blue-950">{notice.title}</b>
-          <em className="mt-1 block truncate text-[9px] not-italic text-slate-500">{notice.message}</em>
+          <small className="block text-[9px] font-bold tracking-[.9px] text-amber-800">NOTIFICATION</small>
+          <b className="block truncate text-[13px] text-blue-950">{notice.title}</b>
+          <em className="mt-0.5 block truncate text-[11px] not-italic text-slate-600">{notice.message}</em>
         </span>
         <ChevronRight className="size-4 text-blue-800" />
       </span>
       {items.length > 1 ? (
-        <span className="mt-2 flex justify-end gap-1">
+        <span className="mt-2 flex justify-center gap-1">
           {items.map((item, itemIndex) => (
             <i
               key={item.id}
@@ -1578,13 +1670,24 @@ function MobileMenu({
   onNavigate: (tab: Tab) => void;
   onSignOut: () => void;
 }) {
+  useEffect(() => {
+    const previous = document.body.style.overflow;
+    const focused = document.activeElement;
+    document.querySelector<HTMLButtonElement>(".mobile-shell aside button")?.focus();
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = previous;
+      if (focused instanceof HTMLElement) focused.focus({ preventScroll: true });
+    };
+  }, []);
+
   const roleLabel = user.roles?.length ? user.roles.map((role) => role.label).join(", ") : "Member account";
   const entries: Array<{ label: string; icon: React.ReactNode; tab: Tab; badge?: number }> = [
     { label: "Home", icon: <Home />, tab: "home" },
     ...(features.performance ? [{ label: "My Performance", icon: <BarChart3 />, tab: "performance" as const }] : []),
     ...(features.permission
       ? [{
-          label: features.disciplineDpt ? "Permission Requests" : "Permission Request",
+          label: features.disciplineDpt ? "Permission Requests" : "Permission",
           icon: <ClipboardList />,
           tab: "permission" as const,
           badge: features.disciplineDpt && pendingPermissionsCount > 0 ? pendingPermissionsCount : undefined,
@@ -1595,9 +1698,9 @@ function MobileMenu({
       : []),
     ...(features.bible ? [{ label: "Bible", icon: <BookOpen />, tab: "bible" as const }] : []),
     { label: "Chats", icon: <MessageCircle />, tab: "community" },
-    ...(features.forms ? [{ label: "Forms & commitments", icon: <FileText />, tab: "forms" as const }] : []),
+    ...(features.forms ? [{ label: "Forms", icon: <FileText />, tab: "forms" as const }] : []),
     ...(features.playlists || features.musicDpt
-      ? [{ label: "Music & songs", icon: <Music />, tab: "music" as const }]
+      ? [{ label: "Music", icon: <Music />, tab: "music" as const }]
       : []),
     ...(features.contributions || features.financeDpt
       ? [{
@@ -1609,16 +1712,19 @@ function MobileMenu({
     ...(features.announcements || features.announcementsManage
       ? [{ label: "Announcements", icon: <Bell />, tab: "announcements" as const }]
       : []),
+    ...(features.hasAdminWorkspace || features.parent || features.family || features.playlists || features.contributions || features.forms
+      ? [{ label: "Role workspace", icon: <LayoutGrid />, tab: "workspace" as const }]
+      : []),
     { label: "My profile", icon: <UserRound />, tab: "profile" },
   ];
 
   return (
-    <div className="fixed inset-0 z-50 mx-auto max-w-md bg-slate-950/40" onClick={onClose}>
-      <aside className="h-full w-[82%] max-w-[330px] overflow-y-auto bg-white shadow-2xl" onClick={(event) => event.stopPropagation()}>
+    <div role="dialog" aria-modal="true" aria-label="Navigation menu" onKeyDown={(event) => { if (event.key === "Escape") onClose(); }} className="fixed inset-0 z-50 mx-auto max-w-md bg-slate-950/40" onClick={onClose}>
+      <aside className="h-full w-[87%] max-w-[350px] overflow-y-auto overscroll-contain pb-[env(safe-area-inset-bottom)] bg-white shadow-2xl" onClick={(event) => event.stopPropagation()}>
         <div className="bg-gradient-to-br from-blue-950 to-blue-700 p-5 text-white">
           <div className="flex items-center justify-between">
             <p className="text-xs font-bold uppercase tracking-[.16em] text-blue-200">Reverence</p>
-            <button onClick={onClose} aria-label="Close menu">
+            <button className="grid size-10 place-items-center rounded-full bg-white/10" onClick={onClose} aria-label="Close menu">
               <X className="size-5" />
             </button>
           </div>
@@ -1666,6 +1772,7 @@ function MobileMenu({
 function CommunityView({
   userId,
   posts,
+  canPost, loadEarlier, loadingEarlier,
   text,
   busy,
   onText,
@@ -1673,14 +1780,27 @@ function CommunityView({
 }: {
   userId: number;
   posts: Post[];
+  canPost: boolean;
+  loadEarlier?: () => void;
+  loadingEarlier: boolean;
   text: string;
   busy: boolean;
   onText: (value: string) => void;
   onSubmit: (event: React.FormEvent<HTMLFormElement>) => void;
 }) {
+  const newestId = posts[0]?.id;
+  useEffect(() => {
+    window.scrollTo({ top: newestId ? document.body.scrollHeight : 0, behavior: "instant" });
+  }, [newestId]);
+
   return (
-    <div className="pb-20">
+    <div className={canPost ? "pb-20" : ""}>
       <p className="mb-5 text-[11px] text-slate-500">Messages are shared with the Reverence family.</p>
+      {loadEarlier ? (
+        <button onClick={loadEarlier} disabled={loadingEarlier} className="mb-4 w-full rounded-xl border border-blue-100 bg-white text-xs font-bold text-blue-700">
+          {loadingEarlier ? "Loading?" : "Earlier messages"}
+        </button>
+      ) : null}
       <div className="grid gap-3">
         {[...posts].reverse().map((post) => {
           const mine = post.author_id === userId;
@@ -1702,7 +1822,7 @@ function CommunityView({
                     mine ? "rounded-tr-sm bg-blue-600 text-white" : "rounded-tl-sm bg-slate-100 text-slate-700"
                   }`}
                 >
-                  <p className="whitespace-pre-wrap">{post.body}</p>
+                  <p className="whitespace-pre-wrap wrap-anywhere">{post.body}</p>
                 </div>
                 <time className="mt-1 block text-[9px] text-slate-400">
                   {new Intl.DateTimeFormat("en", { hour: "2-digit", minute: "2-digit" }).format(
@@ -1713,11 +1833,11 @@ function CommunityView({
             </article>
           );
         })}
-        {!posts.length ? <p className="text-center text-sm text-slate-500">No messages yet. Start the conversation.</p> : null}
+        {!posts.length ? <p className="text-center text-sm text-slate-500">No messages yet.</p> : null}
       </div>
-      <form
+      {canPost ? <form
         onSubmit={onSubmit}
-        className="fixed inset-x-0 bottom-[76px] z-10 mx-auto flex max-w-md gap-2 border-t border-slate-100 bg-white px-4 py-3"
+        className="fixed inset-x-0 bottom-[var(--dock-height)] z-10 mx-auto flex max-w-md gap-2 border-t border-slate-100 bg-white px-4 py-3"
       >
         <input
           value={text}
@@ -1733,55 +1853,7 @@ function CommunityView({
         >
           <Send className="size-4" />
         </button>
-      </form>
-    </div>
-  );
-}
-
-function BibleView() {
-  return (
-    <div>
-      <div className="mt-4 flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-3 text-xs text-slate-400">
-        <Search className="size-4" />
-        Search a verse or passage
-      </div>
-      <div className="mt-5 rounded-[20px] bg-gradient-to-br from-[#143d8e] to-[#2964bd] p-5 text-white shadow-lg">
-        <p className="text-[10px] text-blue-100">VERSE OF THE DAY</p>
-        <blockquote className="mt-3 font-serif text-[17px] leading-6">
-          “The Lord is my strength and my shield; my heart trusts in him.”
-        </blockquote>
-        <small className="mt-3 block font-bold text-amber-200">Psalm 28:7 NIV</small>
-      </div>
-      <section className="mt-6">
-        <h2 className="text-base font-bold">Continue reading</h2>
-        <div className="mt-3 flex items-center gap-3 rounded-2xl border border-slate-200 p-3">
-          <div className="rounded-lg bg-blue-50 px-2 py-1 text-center text-[9px] font-bold text-blue-700">
-            JOHN<b className="block text-lg leading-4">15</b>
-          </div>
-          <div>
-            <b className="text-xs">Abide in me</b>
-            <p className="text-[10px] text-slate-500">Continue from verse 9</p>
-          </div>
-          <a href="/admin/bible" className="ml-auto text-xs font-bold text-blue-700">
-            Read
-          </a>
-        </div>
-      </section>
-      <section className="mt-6">
-        <h2 className="text-base font-bold">Browse books</h2>
-        <div className="mt-3 grid grid-cols-4 gap-2">
-          {["John", "Psalms", "Romans", "Genesis"].map((book, index) => (
-            <button
-              key={book}
-              className={`rounded-xl border p-3 text-[11px] font-bold ${
-                index === 0 ? "border-blue-700 bg-blue-700 text-white" : "border-slate-200 text-blue-700"
-              }`}
-            >
-              {book}
-            </button>
-          ))}
-        </div>
-      </section>
+      </form> : <p className="mt-4 text-center text-xs text-slate-500">Chat is read-only.</p>}
     </div>
   );
 }
@@ -1805,7 +1877,7 @@ function ProfileView({
 }) {
   return (
     <div className="grid gap-5">
-      <section className="rounded-3xl bg-slate-950 p-6 text-white">
+      <section className="rounded-3xl bg-linear-to-br from-blue-950 to-blue-700 p-5 text-white shadow-sm">
         <div className="grid size-12 place-items-center rounded-full bg-blue-600 text-lg font-bold">
           {user.name.slice(0, 1).toUpperCase()}
         </div>

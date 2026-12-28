@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { getUserPermissionSet, permissionSetHas, requirePermission } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { deletePendingPermission } from "@/lib/delete-pending-permission";
 import { currentKigaliYear, databaseDate, kigaliDateKey, kigaliDayBounds } from "@/lib/calendar-date";
 import { excludeSuperAdminUserWhere } from "@/lib/system-account-rules";
 import { notifyUsers, userIdsWithPermission } from "@/lib/notifications";
@@ -765,15 +766,18 @@ export async function savePermissionRequest(formData: FormData) {
   let request;
   if (Number.isFinite(id) && id > 0) {
     const existing = await prisma.permissionRequest.findFirst({
-      where: { id, ...(canManageRequests ? {} : { userId: user.id, status: "pending" }) },
-      select: { userId: true },
+      where: { id, ...(canManageRequests ? {} : { userId: user.id }) },
+      select: { userId: true, status: true },
     });
     if (!existing) return { ok: false, message: "You can only edit your own pending request." };
+    if (existing.status !== "pending") return { ok: false, message: "Only pending requests can be edited." };
     if (existing.userId !== userId && !eligibleMember) return { ok: false, message: "This member is excluded from permission requests." };
-    request = await prisma.permissionRequest.update({
-      where: { id },
+    const updated = await prisma.permissionRequest.updateMany({
+      where: { id, userId: existing.userId, status: "pending" },
       data,
     });
+    if (!updated.count) return { ok: false, message: "This request has changed. Refresh the list before editing." };
+    request = { id };
   } else {
     if (!eligibleMember) return { ok: false, message: "This member is excluded from permission requests." };
     request = await prisma.permissionRequest.create({
@@ -882,18 +886,9 @@ export async function rejectPermissionRequest(id: number, reason: string) {
 export async function deletePermissionRequest(id: number) {
   const user = await requirePermission("discipline", "delete-permission-requests");
 
-  await prisma.$transaction([
-    prisma.notification.deleteMany({ where: { sourceType: "permission_request", sourceId: id } }),
-    prisma.permissionRequest.delete({ where: { id } }),
-  ]);
-  await prisma.activityLog.create({
-    data: {
-      userId: user.id,
-      action: "permission-request.deleted",
-      module: "discipline",
-      metadata: { permissionRequestId: id },
-    },
-  });
+  if (!(await deletePendingPermission(id, user.id))) {
+    return { ok: false, message: "Only pending permission requests can be deleted." };
+  }
 
   revalidatePath("/admin/discipline");
 
