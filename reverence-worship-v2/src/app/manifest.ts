@@ -5,7 +5,7 @@ export default function manifest(): MetadataRoute.Manifest {
     name: "Reverence Worship Team",
     short_name: "Reverence",
     description: "Reverence Worship Team mobile app.",
-    start_url: "/",
+    start_url: "/app",
     scope: "/",
     display: "standalone",
     background_color: "#0f172a",

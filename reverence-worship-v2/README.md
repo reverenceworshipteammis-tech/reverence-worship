@@ -61,6 +61,18 @@ After changing environment variables, restart or redeploy the application. Then 
 - retry queued email deliveries;
 - inspect queued and failed delivery counts.
 
+## PWA phone notifications
+
+The installed mobile app can receive account-specific Web Push notifications on Android and on iPhone Home Screen apps. Generate one VAPID key pair with `npx web-push generate-vapid-keys`, then add these Vercel environment variables for Production, Preview, and Development:
+
+```text
+NEXT_PUBLIC_VAPID_PUBLIC_KEY=the generated public key
+VAPID_PRIVATE_KEY=the generated private key
+VAPID_SUBJECT=mailto:worshipteamkicukiro@gmail.com
+```
+
+Run `npm run db:deploy` before the deployment so the `web_push_subscriptions` table exists. After deployment, each user opens **Profile** in the installed app and chooses **Enable notifications**. The browser always asks the user for permission; it cannot be enabled automatically.
+
 ## Learn More
 
 To learn more about Next.js, take a look at the following resources:

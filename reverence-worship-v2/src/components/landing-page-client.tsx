@@ -37,7 +37,7 @@ type LandingPageClientProps = {
 
 type BeforeInstallPromptEvent = Event & {
   prompt: () => Promise<void>;
-  userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
 };
 
 function truncate(value: string, length: number) {
@@ -99,6 +99,16 @@ export function LandingPageClient({ dashboardHref, videos, pictures, events }: L
   }, [heroPictures.length]);
 
   useEffect(() => {
+    const isInstalledApp =
+      window.matchMedia("(display-mode: standalone)").matches ||
+      Boolean((window.navigator as Navigator & { standalone?: boolean }).standalone);
+
+    // Older installations used `/` as their start URL. Move them to the new app shell after deployment.
+    if (isInstalledApp) {
+      window.location.replace("/app");
+      return;
+    }
+
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js").catch(() => undefined);
     }
@@ -106,51 +116,29 @@ export function LandingPageClient({ dashboardHref, videos, pictures, events }: L
     const handleBeforeInstallPrompt = (event: Event) => {
       event.preventDefault();
       setInstallPrompt(event as BeforeInstallPromptEvent);
-      setInstallMessage("");
     };
-
     window.addEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
-
-    return () => {
-      window.removeEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
-    };
+    return () => window.removeEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
   }, []);
 
   async function handleInstallApp() {
-    const isStandalone =
-      window.matchMedia("(display-mode: standalone)").matches ||
-      Boolean((window.navigator as Navigator & { standalone?: boolean }).standalone);
-    const isMobileDevice = /android|iphone|ipad|ipod/i.test(window.navigator.userAgent);
-
-    if (isStandalone) {
-      setInstallMessage("The Reverence app is already installed on this device.");
+    const isMobile = /android|iphone|ipad|ipod/i.test(window.navigator.userAgent);
+    if (installPrompt) {
+      await installPrompt.prompt();
+      const choice = await installPrompt.userChoice;
+      setInstallPrompt(null);
+      setInstallMessage(choice.outcome === "accepted" ? "Reverence is installing. Open its new icon to sign in." : "Installation was cancelled.");
       return;
     }
-
-    if (!installPrompt) {
-      if (isMobileDevice) {
-        setInstallMessage("Open your browser menu and choose Add to Home screen.");
-        return;
-      }
-
-      setInstallMessage("Click the install icon in your browser address bar, or refresh and press Get App again.");
-      return;
-    }
-
-    await installPrompt.prompt();
-    const choice = await installPrompt.userChoice;
-    setInstallPrompt(null);
-    setInstallMessage(choice.outcome === "accepted" ? "Installing Reverence Worship app." : "Installation was cancelled.");
+    setInstallMessage(isMobile
+      ? "Use your browser menu: on iPhone tap Share then Add to Home Screen; on Android choose Install app."
+      : "Use the install icon in your browser address bar to install Reverence.");
   }
 
   return (
     <main className="min-h-screen bg-white text-slate-900">
       <div className="fixed bottom-4 right-4 z-40 flex max-w-[calc(100%-32px)] flex-col items-end gap-2 sm:bottom-6 sm:right-6">
-        {installMessage ? (
-          <p className="max-w-[240px] rounded-2xl bg-slate-950/90 px-3 py-2 text-right text-xs leading-5 text-white shadow-xl">
-            {installMessage}
-          </p>
-        ) : null}
+        {installMessage ? <p className="max-w-[260px] rounded-2xl bg-slate-950/90 px-3 py-2 text-right text-xs leading-5 text-white shadow-xl">{installMessage}</p> : null}
         <button
           type="button"
           onClick={handleInstallApp}

@@ -1,5 +1,6 @@
 import "server-only";
 
+import * as webpush from "web-push";
 import { prisma } from "@/lib/prisma";
 
 type MobilePushInput = { userId: number; title: string; body: string; notificationId: number; link?: string | null };
@@ -34,6 +35,41 @@ export async function sendMobilePushNotification(input: MobilePushInput) {
     return { sent: tokens.length - invalidTokens.length };
   } catch (error) {
     console.error("Mobile push delivery failed.", error);
+    return { sent: 0 };
+  }
+}
+
+function webPushConfigured() {
+  return Boolean(process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY);
+}
+
+export async function sendWebPushNotification(input: MobilePushInput) {
+  if (!webPushConfigured()) return { sent: 0 };
+  try {
+    webpush.setVapidDetails(
+      process.env.VAPID_SUBJECT ?? "mailto:worshipteamkicukiro@gmail.com",
+      process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY!,
+      process.env.VAPID_PRIVATE_KEY!,
+    );
+    const subscriptions = await prisma.webPushSubscription.findMany({ where: { userId: input.userId } });
+    const results = await Promise.all(subscriptions.map(async (subscription) => {
+      try {
+        await webpush.sendNotification(
+          { endpoint: subscription.endpoint, keys: { p256dh: subscription.p256dh, auth: subscription.auth } },
+          JSON.stringify({ title: input.title.slice(0, 120), body: input.body.slice(0, 1000), url: "/app", notificationId: input.notificationId }),
+          { TTL: 60 * 60 * 24 },
+        );
+        return null;
+      } catch (error) {
+        const statusCode = error instanceof webpush.WebPushError ? error.statusCode : undefined;
+        return statusCode === 404 || statusCode === 410 ? subscription.endpoint : null;
+      }
+    }));
+    const expired = results.filter((endpoint): endpoint is string => Boolean(endpoint));
+    if (expired.length) await prisma.webPushSubscription.deleteMany({ where: { endpoint: { in: expired } } });
+    return { sent: subscriptions.length - expired.length };
+  } catch (error) {
+    console.error("Web push delivery failed.", error);
     return { sent: 0 };
   }
 }

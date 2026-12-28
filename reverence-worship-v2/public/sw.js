@@ -7,3 +7,22 @@ self.addEventListener("activate", (event) => {
 });
 
 self.addEventListener("fetch", () => {});
+
+self.addEventListener("push", (event) => {
+  const data = event.data ? event.data.json() : {};
+  event.waitUntil(self.registration.showNotification(data.title || "Reverence Worship", {
+    body: data.body || "You have a new notification.",
+    icon: "/pwa-icon-192.png",
+    badge: "/pwa-icon-192.png",
+    data: { url: data.url || "/app" },
+  }));
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const url = new URL(event.notification.data?.url || "/app", self.location.origin).href;
+  event.waitUntil(clients.matchAll({ type: "window", includeUncontrolled: true }).then((windows) => {
+    const existing = windows.find((windowClient) => windowClient.url.startsWith(self.location.origin));
+    return existing ? existing.focus() : clients.openWindow(url);
+  }));
+});

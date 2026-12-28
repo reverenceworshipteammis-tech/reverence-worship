@@ -144,6 +144,7 @@ model User {
   reviewedCommunityGuests     CommunityGuestRequest[]
   notifications               Notification[]
   mobilePushTokens            MobilePushToken[]
+  webPushSubscriptions        WebPushSubscription[]
   emailDeliveries             EmailDelivery[]
   passwordResetTokens         PasswordResetToken[]
   probations                  Probation[]                @relation("ProbationMember")
@@ -1322,6 +1323,21 @@ model MobilePushToken {
 
   @@index([userId])
   @@map("mobile_push_tokens")
+}
+
+model WebPushSubscription {
+  id        Int      @id @default(autoincrement())
+  userId    Int      @map("user_id")
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  userAgent String?  @map("user_agent")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("web_push_subscriptions")
 }
 
 model EmailDelivery {
