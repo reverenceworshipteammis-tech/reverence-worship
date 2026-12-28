@@ -35,3 +35,14 @@ test("font formatting rejects unsupported fonts and out-of-range sizes", () => {
   assert.equal(html, "<span>Safe</span>");
   assert.equal(intercessionRichTextToSafeHtml('<span onclick="alert(1)">Unsafe</span>').includes('<span onclick='), false);
 });
+
+test("multiline strong tags and apostrophe entities decode cleanly", () => {
+  const value = "<strong>\n</strong>\n<strong>Amabwiriza: </strong>Andika\n<strong>Urugero rw&#39;uko wandika igisubizo: </strong>Yosuwa";
+  assert.equal(
+    intercessionRichTextToPlainText(value),
+    "\n\nAmabwiriza: Andika\nUrugero rw'uko wandika igisubizo: Yosuwa",
+  );
+  const html = intercessionRichTextToSafeHtml(value);
+  assert.match(html, /<strong>Amabwiriza: <\/strong>Andika/);
+  assert.match(html, /<strong>Urugero rw&#39;uko wandika igisubizo: <\/strong>Yosuwa/);
+});

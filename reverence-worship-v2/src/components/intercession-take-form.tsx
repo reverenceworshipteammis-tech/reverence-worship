@@ -80,6 +80,28 @@ function attendanceTime(value: string | undefined) {
   return `${hour % 12 || 12}:${match[2]} ${hour >= 12 ? "PM" : "AM"}`;
 }
 
+export type TakeFormSubmitResult = {
+  ok: boolean;
+  message: string;
+  redirectUrl?: string;
+  score?: number | null;
+  earnedPoints?: number | null;
+  totalPoints?: number | null;
+  responseDetails?: Array<{
+    questionIndex: number;
+    question: string;
+    type: string;
+    answer: string;
+    correctResponse: string | null;
+    correct: boolean | null;
+    partialCreditDeducted: boolean;
+    earnedPoints: number;
+    points: number;
+  }>;
+  editUrl?: string;
+  submissionId?: number;
+};
+
 export function IntercessionTakeForm({
   form,
   questions,
@@ -93,6 +115,9 @@ export function IntercessionTakeForm({
   editToken = "",
   initialValues,
   memberProfile,
+  onSubmitForm,
+  onContinue,
+  onViewResult,
 }: {
   form: { id: number; title: string; description: string | null; version?: number };
   questions: TakeQuestion[];
@@ -106,6 +131,9 @@ export function IntercessionTakeForm({
   editToken?: string;
   initialValues?: Record<string, string | string[]>;
   memberProfile?: CommitmentProfileValues;
+  onSubmitForm?: (formId: number, formData: FormData) => Promise<TakeFormSubmitResult>;
+  onContinue?: () => void;
+  onViewResult?: () => void;
 }) {
   const [message, setMessage] = useState<string | null>(null);
   const [messageIsError, setMessageIsError] = useState(false);
@@ -309,7 +337,9 @@ export function IntercessionTakeForm({
     submittingRef.current = true;
     startTransition(async () => {
       try {
-      const result = await submitSpiritualForm(form.id, formData);
+      const result = onSubmitForm
+        ? await onSubmitForm(form.id, formData)
+        : await submitSpiritualForm(form.id, formData);
       setMessage(result.message);
       setMessageIsError(!result.ok);
       if (result.ok) {
@@ -362,8 +392,12 @@ export function IntercessionTakeForm({
         </div>
       ) : null}
       <div className="mt-5 flex flex-wrap justify-center gap-2">
-        {submitted.editUrl ? <Link href={submitted.editUrl} className="inline-flex rounded-lg border border-blue-200 bg-blue-50 px-5 py-2.5 text-sm font-semibold text-blue-700 hover:bg-blue-100">Edit response</Link> : null}
-        <Link href={submitted.redirectUrl || backHref} className="inline-flex rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-700">Continue</Link>
+        {submitted.editUrl && !onContinue ? <Link href={submitted.editUrl} className="inline-flex rounded-lg border border-blue-200 bg-blue-50 px-5 py-2.5 text-sm font-semibold text-blue-700 hover:bg-blue-100">Edit response</Link> : null}
+        {onContinue ? (
+          <button type="button" onClick={onContinue} className="inline-flex rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-700">Continue</button>
+        ) : (
+          <Link href={submitted.redirectUrl || backHref} className="inline-flex rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-700">Continue</Link>
+        )}
       </div>
       </TakeShell>
     </div>
@@ -374,10 +408,22 @@ export function IntercessionTakeForm({
       <TakeShell title={settings.commitment ? "Commitment already accepted" : "Already Submitted"} tone="yellow">
         <Info className="mx-auto mb-3 size-10 text-yellow-500" aria-hidden="true" />
         <p className="mb-4 text-gray-600">{settings.commitment ? `You have already accepted your membership commitment for ${settings.commitment.year}.` : "You have already submitted this form. Only one response is allowed per user."}</p>
-        {settings.commitment && settings.allow_view_response !== false ? <Link href="/admin/forms/commitments/mine" className="mb-4 block font-semibold text-blue-700">View my accepted commitments</Link> : null}
-        <Link href={backHref} className="inline-flex rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700">
-          Back to Forms
-        </Link>
+        {settings.commitment && settings.allow_view_response !== false ? (
+          onViewResult ? (
+            <button type="button" onClick={onViewResult} className="mx-auto mb-4 block font-semibold text-blue-700">View my accepted commitments</button>
+          ) : (
+            <Link href="/admin/forms/commitments/mine" className="mb-4 block font-semibold text-blue-700">View my accepted commitments</Link>
+          )
+        ) : null}
+        {onContinue ? (
+          <button type="button" onClick={onContinue} className="inline-flex rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700">
+            Back to Forms
+          </button>
+        ) : (
+          <Link href={backHref} className="inline-flex rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700">
+            Back to Forms
+          </Link>
+        )}
       </TakeShell>
     );
   }

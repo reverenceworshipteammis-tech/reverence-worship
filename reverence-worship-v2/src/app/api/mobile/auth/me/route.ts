@@ -1,13 +1,15 @@
 import { NextResponse } from "next/server";
 import { isTransientDatabaseError } from "@/lib/database-retry";
-import { getMobileUser, mobileUserResponse } from "@/lib/mobile-auth";
+import { getMobileUser, getMobileUserPermissions, mobileUserResponse } from "@/lib/mobile-auth";
 
 export async function GET(request: Request) {
   try {
     const user = await getMobileUser(request);
     if (!user) return NextResponse.json({ message: "Sign-in is required." }, { status: 401 });
 
-    return NextResponse.json({ user: mobileUserResponse(user) }, { headers: { "Cache-Control": "no-store" } });
+    const access = await getMobileUserPermissions(user.id, user.roles);
+
+    return NextResponse.json({ user: mobileUserResponse(user, access) }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     if (!isTransientDatabaseError(error)) console.error("Mobile session lookup failed.", error);
     return NextResponse.json(

@@ -1,0 +1,441 @@
+"use client";
+
+import { useState } from "react";
+import { Bell, ChevronRight, ClipboardList, ExternalLink, FileText, Gavel, HandCoins, LoaderCircle, Music, Plus, ShieldCheck } from "lucide-react";
+import type { mobileVisibleFeatures } from "@/lib/mobile-access";
+
+export type AdminDashboardSummary = {
+  admin: boolean;
+  tabs: Array<{ key: string; title: string; page: string; description: string }>;
+  cards: Array<{ key: string; value: number; label: string }>;
+};
+
+export type AnnouncementItem = {
+  id: number;
+  title: string;
+  content: string;
+  priority: string;
+  date?: string;
+  status?: string;
+  created_at?: string;
+};
+
+export type SongItem = {
+  id: number;
+  title: string;
+  artist: string | null;
+  tempo: number | null;
+  youtube_url: string | null;
+  archived?: boolean;
+};
+
+export type MemberFinanceData = {
+  contributions: Array<{ id: number; year: number; annual_amount: number; status: string; notes: string | null }>;
+  payments: Array<{ id: string; title: string; amount: number; date: string | null; method: string; status: string }>;
+  event_payments: Array<{ id: string; title: string; amount: number; date: string | null; method: string; status: string }>;
+};
+
+export type AdminFinanceData = {
+  payments: Array<{ id: number; member: string; amount: number; date: string; method: string; year: number }>;
+  events: Array<{ id: number; title: string; description: string | null; goal_amount: number; suggested_amount: number; start_date: string; end_date: string | null }>;
+};
+
+type Features = ReturnType<typeof mobileVisibleFeatures>;
+
+export function MobileWorkspaceView({
+  features,
+  summary,
+  onOpenTab,
+}: {
+  features: Features;
+  summary: AdminDashboardSummary | null;
+  onOpenTab: (tab: "discipline" | "permission" | "announcements" | "music" | "finance" | "forms") => void;
+}) {
+  const webModules = [
+    { show: features.usersDpt, label: "User Management", href: "/admin/users", copy: "Approve, edit roles, and manage member accounts." },
+    { show: features.probationDpt, label: "Probation Monitoring", href: "/admin/probation", copy: "Track probation milestones and approvals." },
+    { show: features.socialDpt, label: "Social Fellowship DPT", href: "/admin/social-fellowship", copy: "Families, members, and fellowship tasks." },
+    { show: features.intercessionDpt, label: "Intercession DPT", href: "/admin/intercession", copy: "Build forms, review submissions, and reports." },
+    { show: features.actionPlans, label: "Action Plans", href: "/admin/action-plans", copy: "Department action plans and task progress." },
+    { show: features.permissionsManager, label: "Permission Manager", href: "/admin/permissions", copy: "Configure roles and page/feature permissions." },
+    { show: features.settings, label: "System Settings", href: "/admin/settings", copy: "Notifications, periods, and app settings." },
+    { show: features.parent, label: "Parent Dashboard", href: "/admin/parent", copy: "View linked family member activity." },
+  ].filter((item) => item.show);
+
+  const mobileActions = [
+    { show: features.disciplineDpt, tab: "discipline" as const, title: "Discipline", copy: "Attendance sessions and discipline records.", icon: <Gavel className="size-5" /> },
+    { show: features.disciplineDpt, tab: "permission" as const, title: "Permission Requests", copy: "Review, approve, reject, or create requests.", icon: <ClipboardList className="size-5" /> },
+    { show: features.announcementsManage || features.announcements, tab: "announcements" as const, title: "Announcements", copy: features.announcementsManage ? "View and publish announcements." : "Read team announcements.", icon: <Bell className="size-5" /> },
+    { show: features.musicDpt || features.playlists, tab: "music" as const, title: "Music & Songs", copy: features.manageSongs ? "Browse songs and add new ones." : "View worship songs and playlists.", icon: <Music className="size-5" /> },
+    { show: features.financeDpt || features.contributions, tab: "finance" as const, title: features.financeDpt ? "Finance Overview" : "My Contributions", copy: features.financeDpt ? "Recent payments and active events." : "Track your annual commitments and payments.", icon: <HandCoins className="size-5" /> },
+    { show: features.forms, tab: "forms" as const, title: "Forms", copy: "View active forms and submission status.", icon: <FileText className="size-5" /> },
+  ].filter((item) => item.show);
+
+  return (
+    <div className="space-y-5">
+      {summary?.cards.length ? (
+        <section className="grid grid-cols-2 gap-2.5">
+          {summary.cards.map((card) => (
+            <button
+              key={card.key}
+              type="button"
+              onClick={() => {
+                if (card.key === "discipline") onOpenTab("discipline");
+                else if (card.key === "announcements") onOpenTab("announcements");
+                else if (card.key === "music") onOpenTab("music");
+                else if (card.key === "finance") onOpenTab("finance");
+                else if (card.key === "intercession") onOpenTab("forms");
+              }}
+              className="rounded-2xl border border-slate-200 bg-white p-3.5 text-left shadow-sm transition hover:border-blue-300"
+            >
+              <p className="text-2xl font-extrabold text-blue-700">{card.value}</p>
+              <p className="mt-1 text-xs font-semibold text-slate-600">{card.label}</p>
+            </button>
+          ))}
+        </section>
+      ) : null}
+
+      <section>
+        <h2 className="text-sm font-bold text-slate-900">Mobile tools for your role</h2>
+        <div className="mt-2.5 grid gap-2.5">
+          {mobileActions.map((item) => (
+            <button
+              key={item.title}
+              type="button"
+              onClick={() => onOpenTab(item.tab)}
+              className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 text-left shadow-sm hover:border-blue-300"
+            >
+              <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-blue-50 text-blue-700">
+                {item.icon}
+              </span>
+              <span className="min-w-0 flex-1">
+                <b className="block text-sm text-slate-900">{item.title}</b>
+                <span className="block text-xs text-slate-500">{item.copy}</span>
+              </span>
+              <ChevronRight className="size-4 shrink-0 text-slate-400" />
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {webModules.length ? (
+        <section>
+          <h2 className="flex items-center gap-1.5 text-sm font-bold text-slate-900">
+            <ShieldCheck className="size-4 text-blue-600" />
+            Full Web Admin Modules
+          </h2>
+          <p className="mt-0.5 text-xs text-slate-500">
+            Open these in the web portal using your website sign-in.
+          </p>
+          <div className="mt-2.5 grid gap-2">
+            {webModules.map((mod) => (
+              <a
+                key={mod.href}
+                href={mod.href}
+                className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-3 text-left hover:bg-blue-50/50"
+              >
+                <span className="min-w-0 flex-1">
+                  <b className="block text-xs font-bold text-slate-900">{mod.label}</b>
+                  <span className="block text-[11px] text-slate-500">{mod.copy}</span>
+                </span>
+                <ExternalLink className="size-4 shrink-0 text-blue-600" />
+              </a>
+            ))}
+          </div>
+        </section>
+      ) : null}
+    </div>
+  );
+}
+
+export function MobileAnnouncementsView({
+  canCreate,
+  items,
+  busy,
+  onCreate,
+}: {
+  canCreate: boolean;
+  items: AnnouncementItem[];
+  busy: boolean;
+  onCreate: (data: { title: string; content: string; priority: "normal" | "high" | "urgent" }) => Promise<boolean>;
+}) {
+  const [title, setTitle] = useState("");
+  const [content, setContent] = useState("");
+  const [priority, setPriority] = useState<"normal" | "high" | "urgent">("normal");
+  const [open, setOpen] = useState(false);
+
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const ok = await onCreate({ title: title.trim(), content: content.trim(), priority });
+    if (ok) {
+      setTitle("");
+      setContent("");
+      setPriority("normal");
+      setOpen(false);
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      {canCreate ? (
+        <div>
+          <button
+            type="button"
+            onClick={() => setOpen((prev) => !prev)}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3 py-2 text-xs font-bold text-white"
+          >
+            <Plus className="size-3.5" />
+            {open ? "Close form" : "Publish announcement"}
+          </button>
+          {open ? (
+            <form onSubmit={submit} className="mt-3 grid gap-3 rounded-2xl border border-blue-100 bg-slate-50 p-4">
+              <label className="grid gap-1 text-xs font-semibold">
+                Title
+                <input
+                  required
+                  minLength={2}
+                  value={title}
+                  onChange={(event) => setTitle(event.target.value)}
+                  className="rounded-xl border border-slate-200 bg-white p-2.5 text-sm"
+                />
+              </label>
+              <label className="grid gap-1 text-xs font-semibold">
+                Priority
+                <select
+                  value={priority}
+                  onChange={(event) => setPriority(event.target.value as "normal" | "high" | "urgent")}
+                  className="rounded-xl border border-slate-200 bg-white p-2.5 text-sm"
+                >
+                  <option value="normal">Normal</option>
+                  <option value="high">High</option>
+                  <option value="urgent">Urgent</option>
+                </select>
+              </label>
+              <label className="grid gap-1 text-xs font-semibold">
+                Message
+                <textarea
+                  required
+                  minLength={2}
+                  value={content}
+                  onChange={(event) => setContent(event.target.value)}
+                  className="min-h-24 rounded-xl border border-slate-200 bg-white p-2.5 text-sm"
+                />
+              </label>
+              <button disabled={busy} className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 py-2.5 text-sm font-bold text-white disabled:opacity-60">
+                {busy ? <LoaderCircle className="size-4 animate-spin" /> : null}
+                Publish
+              </button>
+            </form>
+          ) : null}
+        </div>
+      ) : null}
+
+      <div className="grid gap-3">
+        {items.map((item) => (
+          <article key={item.id} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="flex items-start justify-between gap-2">
+              <h3 className="text-sm font-bold text-slate-900">{item.title}</h3>
+              <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${item.priority === "urgent" ? "bg-rose-100 text-rose-700" : item.priority === "high" ? "bg-amber-100 text-amber-700" : "bg-blue-50 text-blue-700"}`}>
+                {item.priority}
+              </span>
+            </div>
+            <p className="mt-2 whitespace-pre-wrap text-sm leading-5 text-slate-700">{item.content}</p>
+          </article>
+        ))}
+        {!items.length ? (
+          <p className="rounded-2xl border border-dashed border-slate-200 py-8 text-center text-sm text-slate-500">
+            No announcements right now.
+          </p>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+export function MobileMusicView({
+  canManageSongs,
+  songs,
+  busy,
+  onCreateSong,
+}: {
+  canManageSongs: boolean;
+  songs: SongItem[];
+  busy: boolean;
+  onCreateSong: (data: { title: string; artist?: string; tempo?: number | null }) => Promise<boolean>;
+}) {
+  const [title, setTitle] = useState("");
+  const [artist, setArtist] = useState("");
+  const [tempo, setTempo] = useState("");
+  const [open, setOpen] = useState(false);
+
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const parsedTempo = tempo.trim() ? Number(tempo) : null;
+    const ok = await onCreateSong({
+      title: title.trim(),
+      artist: artist.trim() || undefined,
+      tempo: parsedTempo && Number.isFinite(parsedTempo) ? parsedTempo : null,
+    });
+    if (ok) {
+      setTitle("");
+      setArtist("");
+      setTempo("");
+      setOpen(false);
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      {canManageSongs ? (
+        <div>
+          <button
+            type="button"
+            onClick={() => setOpen((prev) => !prev)}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3 py-2 text-xs font-bold text-white"
+          >
+            <Plus className="size-3.5" />
+            {open ? "Close form" : "Add song"}
+          </button>
+          {open ? (
+            <form onSubmit={submit} className="mt-3 grid gap-3 rounded-2xl border border-blue-100 bg-slate-50 p-4">
+              <label className="grid gap-1 text-xs font-semibold">
+                Song title
+                <input required value={title} onChange={(event) => setTitle(event.target.value)} className="rounded-xl border border-slate-200 bg-white p-2.5 text-sm" />
+              </label>
+              <div className="grid grid-cols-2 gap-3">
+                <label className="grid gap-1 text-xs font-semibold">
+                  Artist
+                  <input value={artist} onChange={(event) => setArtist(event.target.value)} className="rounded-xl border border-slate-200 bg-white p-2.5 text-sm" />
+                </label>
+                <label className="grid gap-1 text-xs font-semibold">
+                  Tempo (BPM)
+                  <input type="number" min={1} max={400} value={tempo} onChange={(event) => setTempo(event.target.value)} className="rounded-xl border border-slate-200 bg-white p-2.5 text-sm" />
+                </label>
+              </div>
+              <button disabled={busy} className="rounded-xl bg-blue-600 py-2.5 text-sm font-bold text-white disabled:opacity-60">
+                {busy ? "Saving…" : "Save song"}
+              </button>
+            </form>
+          ) : null}
+        </div>
+      ) : null}
+
+      <div className="grid gap-2.5">
+        {songs.map((song) => (
+          <article key={song.id} className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm">
+            <div className="min-w-0">
+              <h3 className="truncate text-sm font-bold text-slate-900">{song.title}</h3>
+              <p className="mt-0.5 text-xs text-slate-500">
+                {song.artist || "Worship song"}
+                {song.tempo ? ` · ${song.tempo} BPM` : ""}
+              </p>
+            </div>
+            {song.youtube_url ? (
+              <a
+                href={song.youtube_url}
+                target="_blank"
+                rel="noreferrer"
+                className="shrink-0 rounded-lg bg-blue-50 px-2.5 py-1.5 text-xs font-bold text-blue-700"
+              >
+                Listen
+              </a>
+            ) : null}
+          </article>
+        ))}
+        {!songs.length ? (
+          <p className="rounded-2xl border border-dashed border-slate-200 py-8 text-center text-sm text-slate-500">
+            No songs available.
+          </p>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+export function MobileFinanceView({
+  showAdminFinance,
+  memberFinance,
+  adminFinance,
+}: {
+  showAdminFinance: boolean;
+  memberFinance: MemberFinanceData | null;
+  adminFinance: AdminFinanceData | null;
+}) {
+  return (
+    <div className="space-y-5">
+      {showAdminFinance && adminFinance ? (
+        <>
+          <section>
+            <h2 className="text-sm font-bold text-slate-900">Active Contribution Events</h2>
+            <div className="mt-2.5 grid gap-2.5">
+              {adminFinance.events.map((event) => (
+                <article key={event.id} className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm">
+                  <b className="text-sm text-slate-900">{event.title}</b>
+                  {event.description ? <p className="mt-1 text-xs text-slate-600">{event.description}</p> : null}
+                  <p className="mt-2 text-xs font-semibold text-blue-700">
+                    Goal: {event.goal_amount.toLocaleString()} RWF · Starts {event.start_date}
+                  </p>
+                </article>
+              ))}
+              {!adminFinance.events.length ? <p className="text-xs text-slate-500">No active contribution events.</p> : null}
+            </div>
+          </section>
+
+          <section>
+            <h2 className="text-sm font-bold text-slate-900">Recent Completed Payments</h2>
+            <div className="mt-2.5 grid gap-2">
+              {adminFinance.payments.map((payment) => (
+                <article key={payment.id} className="flex items-center justify-between rounded-xl border border-slate-200 bg-white p-3">
+                  <div>
+                    <b className="block text-xs text-slate-900">{payment.member}</b>
+                    <span className="text-[11px] text-slate-500">{payment.date} · {payment.method}</span>
+                  </div>
+                  <b className="text-xs font-bold text-emerald-700">{payment.amount.toLocaleString()} RWF</b>
+                </article>
+              ))}
+              {!adminFinance.payments.length ? <p className="text-xs text-slate-500">No completed payments found.</p> : null}
+            </div>
+          </section>
+        </>
+      ) : null}
+
+      {memberFinance ? (
+        <>
+          <section>
+            <h2 className="text-sm font-bold text-slate-900">My Annual Contributions</h2>
+            <div className="mt-2.5 grid gap-2">
+              {memberFinance.contributions.map((item) => (
+                <article key={item.id} className="flex items-center justify-between rounded-xl border border-slate-200 bg-white p-3">
+                  <div>
+                    <b className="text-sm text-slate-900">Year {item.year}</b>
+                    <p className="text-xs capitalize text-slate-500">{item.status}</p>
+                  </div>
+                  <b className="text-sm font-bold text-blue-700">{item.annual_amount.toLocaleString()} RWF</b>
+                </article>
+              ))}
+              {!memberFinance.contributions.length ? <p className="text-xs text-slate-500">No personal contribution records yet.</p> : null}
+            </div>
+          </section>
+
+          <section>
+            <h2 className="text-sm font-bold text-slate-900">My Recent Payments</h2>
+            <div className="mt-2.5 grid gap-2">
+              {[...memberFinance.payments, ...memberFinance.event_payments].map((item) => (
+                <article key={item.id} className="flex items-center justify-between rounded-xl border border-slate-200 bg-white p-3">
+                  <div>
+                    <b className="block text-xs text-slate-900">{item.title}</b>
+                    <span className="text-[11px] text-slate-500">{item.date ?? ""} · {item.method}</span>
+                  </div>
+                  <span className="text-xs font-bold text-emerald-700">{item.amount.toLocaleString()} RWF</span>
+                </article>
+              ))}
+              {!memberFinance.payments.length && !memberFinance.event_payments.length ? (
+                <p className="text-xs text-slate-500">No personal payments recorded yet.</p>
+              ) : null}
+            </div>
+          </section>
+        </>
+      ) : null}
+    </div>
+  );
+}

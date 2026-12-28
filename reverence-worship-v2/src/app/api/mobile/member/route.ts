@@ -1,8 +1,14 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { getCurrentPeriod } from "@/lib/current-period";
+import { resolvePeriodRange } from "@/lib/current-period-rules";
 import { isTransientDatabaseError, withDatabaseRetry } from "@/lib/database-retry";
-import { mobileSession } from "@/lib/mobile-auth";
+import { hasPermission } from "@/lib/mobile-access";
+import { getMobileUserPermissions, mobileSession } from "@/lib/mobile-auth";
+import { getPerformanceDateRange } from "@/lib/performance-date-range";
 import { prisma } from "@/lib/prisma";
+import { hasSuperAdminRole } from "@/lib/system-account-rules";
+import { getUserPerformanceData } from "@/lib/user-performance";
 
 function ids(value: string | null) {
   try { return JSON.parse(value ?? "[]") as unknown[]; } catch { return []; }
@@ -15,6 +21,15 @@ function announcementIsForUser(announcement: { targetType: string; targetRoles: 
   return false;
 }
 
+const formatDisplayDate = (value: Date | null | undefined) => {
+  if (!value) return "";
+  return new Intl.DateTimeFormat("en", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    timeZone: "Africa/Kigali",
+  }).format(value);
+};
 const date = (value: Date | null) => value?.toISOString().slice(0, 10) ?? null;
 const pageSize = (request: Request) => Math.min(Math.max(Number(new URL(request.url).searchParams.get("limit")) || 30, 1), 50);
 const cursorId = (request: Request) => {
@@ -32,7 +47,7 @@ export async function GET(request: Request) {
       const limit = pageSize(request); const cursor = cursorId(request);
       const [results, unreadCount] = await withDatabaseRetry(() => Promise.all([prisma.notification.findMany({ where: { userId: session.userId }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: limit + 1, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}) }), prisma.notification.count({ where: { userId: session.userId, readAt: null } })]));
       const items = results.slice(0, limit);
-      return NextResponse.json({ unread_count: unreadCount, items: items.map((item) => ({ id: item.id, title: item.title, message: item.message, type: item.type, read: Boolean(item.readAt), created_at: item.createdAt.toISOString() })), next_cursor: results.length > limit ? items.at(-1)?.id ?? null : null }, { headers: { "Cache-Control": "no-store" } });
+      return NextResponse.json({ unread_count: unreadCount, items: items.map((item) => ({ id: item.id, title: item.title, message: item.message, type: item.type, link: item.link, read: Boolean(item.readAt), created_at: item.createdAt.toISOString() })), next_cursor: results.length > limit ? items.at(-1)?.id ?? null : null }, { headers: { "Cache-Control": "no-store" } });
     }
 
     if (feature === "music") {
@@ -47,6 +62,76 @@ export async function GET(request: Request) {
         prisma.eventContributionPayment.findMany({ where: { userId: session.userId }, orderBy: { paymentDate: "desc" }, take: 50, select: { id: true, amount: true, paymentDate: true, paymentMethod: true, status: true, event: { select: { title: true } } } }),
       ]));
       return NextResponse.json({ contributions: contributions.map((item) => ({ id: item.id, year: item.year, annual_amount: Number(item.annualAmount ?? 0), status: item.status, notes: item.notes })), payments: payments.map((item) => ({ id: `payment-${item.id}`, title: `Contribution ${item.year}`, amount: Number(item.amount), date: date(item.paymentDate), method: item.paymentMethod, status: item.status })), event_payments: eventPayments.map((item) => ({ id: `event-${item.id}`, title: item.event.title, amount: Number(item.amount), date: date(item.paymentDate), method: item.paymentMethod, status: item.status })) }, { headers: { "Cache-Control": "no-store" } });
+    }
+
+    if (feature === "performance") {
+      const searchParams = new URL(request.url).searchParams;
+      const fromParam = searchParams.get("from") ?? undefined;
+      const toParam = searchParams.get("to") ?? undefined;
+
+      const user = await withDatabaseRetry(() => prisma.user.findFirst({
+        where: { id: session.userId, status: "active", sessionVersion: session.sessionVersion },
+        select: { id: true, roles: { select: { roleId: true, role: { select: { name: true } } } } },
+      }));
+      if (!user) return NextResponse.json({ message: "Sign-in is required." }, { status: 401 });
+
+      const roleNames = user.roles.map(({ role }) => role.name);
+      const { permissions } = await getMobileUserPermissions(user.id, user.roles);
+      if (hasSuperAdminRole(roleNames) || !hasPermission(permissions, "performance")) {
+        return NextResponse.json({ message: "Performance details are unavailable for this account." }, { status: 403 });
+      }
+
+      const period = await getCurrentPeriod();
+      const year = period.year;
+      const range = period.enabled
+        ? resolvePeriodRange(period, fromParam, toParam)
+        : getPerformanceDateRange(year, fromParam, toParam);
+      const { disciplineRecords, attendanceRecords, payments, metrics } = await getUserPerformanceData(user.id, year, {
+        from: range.fromDate,
+        to: range.toDate,
+        databaseFrom: range.databaseFromDate,
+        databaseTo: range.databaseToDate,
+        label: range.label,
+      });
+
+      return NextResponse.json({
+        year,
+        year_bounded: !period.enabled,
+        from: range.from,
+        to: range.to,
+        range_label: range.label,
+        metrics,
+        records: {
+          discipline: disciplineRecords.map((record) => ({
+            id: record.id,
+            date: formatDisplayDate(record.createdAt),
+            title: record.title,
+            description: record.description,
+            type: record.type ?? "negative",
+            points: record.points,
+            status: record.status,
+          })),
+          attendance: attendanceRecords.map((record) => ({
+            id: record.id,
+            date: formatDisplayDate(record.sessionDate),
+            session: record.sessionType,
+            status: record.status,
+            onTime: record.onTime,
+            lateMinutes: record.lateMinutes,
+            communicated: record.communicated,
+            notes: record.notes,
+          })),
+          contribution: payments.map((payment) => ({
+            id: payment.id,
+            date: formatDisplayDate(payment.paymentDate ?? payment.createdAt),
+            amount: Number(payment.amount ?? 0),
+            term: payment.term,
+            method: payment.paymentMethod,
+            status: payment.status ?? "recorded",
+            reference: payment.referenceNumber,
+          })),
+        },
+      }, { headers: { "Cache-Control": "no-store" } });
     }
 
     if (feature === "announcements") {

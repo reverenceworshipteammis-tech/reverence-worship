@@ -1,24 +1,120 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Bell, BookOpen, CalendarDays, ChevronRight, Church, ClipboardList, Download, FileText, HandCoins, HandHeart, Heart, Home, LoaderCircle, LogOut, Menu, MessageCircle, Music, Search, Send, Sparkles, UserRound, Users, X } from "lucide-react";
+import Image from "next/image";
+import { useEffect, useMemo, useState } from "react";
+import {
+  BarChart3,
+  Bell,
+  BookOpen,
+  ChevronRight,
+  ClipboardList,
+  Download,
+  FileText,
+  Gavel,
+  HandCoins,
+  Home,
+  LoaderCircle,
+  LogOut,
+  Megaphone,
+  Menu,
+  MessageCircle,
+  Music,
+  Search,
+  Send,
+  ShieldCheck,
+  UserCheck,
+  UserRound,
+  X,
+} from "lucide-react";
+import {
+  MobileAnnouncementsView,
+  MobileFinanceView,
+  MobileMusicView,
+  MobileWorkspaceView,
+  type AdminDashboardSummary,
+  type AdminFinanceData,
+  type AnnouncementItem,
+  type MemberFinanceData,
+  type SongItem,
+} from "@/components/mobile-feature-views";
+import {
+  MobileFormsView,
+  type FormItem,
+  type FormResultItem,
+  type MobileFormDetailPayload,
+  type MobileSubmissionDetailPayload,
+} from "@/components/mobile-forms-view";
+import {
+  MobilePerformanceView,
+  type MobilePerformanceData,
+  type MobilePerformanceType,
+} from "@/components/mobile-performance-view";
+import {
+  MobileDisciplineView,
+  type MobileDisciplineData,
+} from "@/components/mobile-discipline-view";
+import {
+  MobilePermissionView,
+  type PermissionMemberOption,
+  type PermissionRequestItem,
+} from "@/components/mobile-permission-view";
+import {
+  mobileVisibleFeatures,
+  permissionCapabilities,
+  type MobilePermissionCapabilities,
+  type MobileRole,
+} from "@/lib/mobile-access";
 
 const tokenKey = "reverence_mobile_access_token";
+const pushPromptKey = (userId: number) => `reverence_mobile_push_prompt_seen_${userId}`;
 
-type MobileUser = { id: number; name: string; email: string; roles?: { name: string; label: string }[] };
-type Notice = { id: number; title: string; message: string; read: boolean; created_at: string };
-type Post = { id: number; body: string; author_id: number | null; author: string; created_at: string; reactions: number; comments: number };
-type Form = { id: number; title: string; description: string | null; submitted_at: string | null };
-type HomeContent = { events: { id: number; title: string; description: string; type: string; starts_at: string }[]; videos: { id: number; title: string; url: string }[] };
-type Tab = "home" | "bible" | "community" | "discover" | "permission" | "profile";
-type PermissionRequest = { id: number; type: string; start_date: string; end_date: string; reason: string; status: string; rejection_reason: string | null; created_at: string };
+type MobileUser = {
+  id: number;
+  name: string;
+  email: string;
+  roles?: MobileRole[];
+  permissions?: string[];
+  is_parent?: boolean;
+};
+
+type Notice = {
+  id: number;
+  title: string;
+  message: string;
+  type?: string;
+  link?: string | null;
+  read: boolean;
+  created_at: string;
+};
+
+type Post = {
+  id: number;
+  body: string;
+  author_id: number | null;
+  author: string;
+  created_at: string;
+  reactions: number;
+  comments: number;
+};
+
+type Tab =
+  | "home"
+  | "bible"
+  | "community"
+  | "discipline"
+  | "permission"
+  | "performance"
+  | "workspace"
+  | "announcements"
+  | "music"
+  | "finance"
+  | "forms"
+  | "profile";
 
 function messageFrom(value: unknown, fallback: string) {
-  return typeof value === "object" && value && "message" in value && typeof value.message === "string" ? value.message : fallback;
-}
-
-function formatDate(value: string) {
-  return new Intl.DateTimeFormat("en", { day: "numeric", month: "short", year: "numeric" }).format(new Date(value));
+  return typeof value === "object" && value && "message" in value && typeof value.message === "string"
+    ? value.message
+    : fallback;
 }
 
 function vapidKey(value: string) {
@@ -26,6 +122,14 @@ function vapidKey(value: string) {
   const raw = window.atob(padded);
   return Uint8Array.from(raw, (character) => character.charCodeAt(0));
 }
+
+const defaultPermissionCaps: MobilePermissionCapabilities = {
+  view_own: false,
+  view_all: false,
+  create: false,
+  approve: false,
+  delete: false,
+};
 
 export function MobileAppClient() {
   const [token, setToken] = useState<string | null>(null);
@@ -36,26 +140,51 @@ export function MobileAppClient() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
-  const [deferredPrompt, setDeferredPrompt] = useState<{ prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> } | null>(null);
-  const [home, setHome] = useState<HomeContent | null>(null);
+  const [deferredPrompt, setDeferredPrompt] = useState<{
+    prompt: () => Promise<void>;
+    userChoice: Promise<{ outcome: string }>;
+  } | null>(null);
   const [notices, setNotices] = useState<Notice[]>([]);
   const [posts, setPosts] = useState<Post[]>([]);
-  const [forms, setForms] = useState<Form[]>([]);
+  const [forms, setForms] = useState<FormItem[]>([]);
+  const [formResults, setFormResults] = useState<FormResultItem[]>([]);
   const [communityText, setCommunityText] = useState("");
   const [communityBusy, setCommunityBusy] = useState(false);
-  const [permissions, setPermissions] = useState<PermissionRequest[]>([]);
-  const [permissionAllowed, setPermissionAllowed] = useState(true);
+  const [permissions, setPermissions] = useState<PermissionRequestItem[]>([]);
+  const [permissionCaps, setPermissionCaps] = useState<MobilePermissionCapabilities>(defaultPermissionCaps);
+  const [permissionUsers, setPermissionUsers] = useState<PermissionMemberOption[]>([]);
   const [permissionBusy, setPermissionBusy] = useState(false);
+  const [disciplineData, setDisciplineData] = useState<MobileDisciplineData | null>(null);
+  const [disciplineBusy, setDisciplineBusy] = useState(false);
+  const [adminSummary, setAdminSummary] = useState<AdminDashboardSummary | null>(null);
+  const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
+  const [songs, setSongs] = useState<SongItem[]>([]);
+  const [memberFinance, setMemberFinance] = useState<MemberFinanceData | null>(null);
+  const [adminFinance, setAdminFinance] = useState<AdminFinanceData | null>(null);
+  const [performanceData, setPerformanceData] = useState<MobilePerformanceData | null>(null);
+  const [performanceType, setPerformanceType] = useState<MobilePerformanceType>("attendance");
+  const [performanceBusy, setPerformanceBusy] = useState(false);
+  const [featureBusy, setFeatureBusy] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [notificationsBusy, setNotificationsBusy] = useState(false);
   const [pushStatus, setPushStatus] = useState<"idle" | "enabled" | "unsupported" | "unavailable">("idle");
   const [pushBusy, setPushBusy] = useState(false);
+  const [pushChecked, setPushChecked] = useState(false);
+  const [pushPromptOpen, setPushPromptOpen] = useState(false);
+
+  const features = useMemo(() => mobileVisibleFeatures(user ?? {}), [user]);
 
   const request = async (path: string, options: RequestInit = {}) => {
     const response = await fetch(path, {
       ...options,
-      headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}), ...options.headers },
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...options.headers,
+      },
     });
-    if (response.status === 401 || response.status === 403) {
+    if (response.status === 401) {
       window.localStorage.removeItem(tokenKey);
       setToken(null);
       setUser(null);
@@ -67,177 +196,1686 @@ export function MobileAppClient() {
   };
 
   useEffect(() => {
-    const savedToken = window.localStorage.getItem(tokenKey);
-    if (!savedToken) { setLoading(false); return; }
-    setToken(savedToken);
-    fetch("/api/mobile/auth/me", { headers: { Authorization: `Bearer ${savedToken}` } })
-      .then(async (response) => {
+    let active = true;
+    async function restoreSession() {
+      const savedToken = window.localStorage.getItem(tokenKey);
+      if (!savedToken) {
+        const mobileGoogleSignIn = new URLSearchParams(window.location.search).get("mobile_google") === "1";
+        if (!mobileGoogleSignIn) {
+          if (active) setLoading(false);
+          return;
+        }
+
+        try {
+          const response = await fetch("/api/mobile/auth/google/complete", { cache: "no-store" });
+          const payload = await response.json().catch(() => ({}));
+          if (!response.ok || typeof payload.access_token !== "string") {
+            throw new Error(messageFrom(payload, "Unable to finish Google sign-in."));
+          }
+          window.localStorage.setItem(tokenKey, payload.access_token);
+          if (active) {
+            setToken(payload.access_token);
+            setUser(payload.user);
+            setTab("home");
+          }
+        } catch (reason) {
+          if (active) setError(reason instanceof Error ? reason.message : "Unable to finish Google sign-in.");
+        } finally {
+          window.history.replaceState({}, "", window.location.pathname);
+          if (active) setLoading(false);
+        }
+        return;
+      }
+      try {
+        const response = await fetch("/api/mobile/auth/me", {
+          headers: { Authorization: `Bearer ${savedToken}` },
+        });
         const payload = await response.json();
         if (!response.ok) throw new Error();
-        setUser(payload.user);
-      })
-      .catch(() => window.localStorage.removeItem(tokenKey))
-      .finally(() => setLoading(false));
+        if (active) {
+          setToken(savedToken);
+          setUser(payload.user);
+        }
+      } catch {
+        window.localStorage.removeItem(tokenKey);
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+    void restoreSession();
+    return () => { active = false; };
   }, []);
 
   useEffect(() => {
-    const onPrompt = (event: Event) => { event.preventDefault(); setDeferredPrompt(event as unknown as { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> }); };
+    const onPrompt = (event: Event) => {
+      event.preventDefault();
+      setDeferredPrompt(
+        event as unknown as { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> },
+      );
+    };
     window.addEventListener("beforeinstallprompt", onPrompt);
-    if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).catch(() => undefined);
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).catch(() => undefined);
+    }
     return () => window.removeEventListener("beforeinstallprompt", onPrompt);
   }, []);
 
   useEffect(() => {
     if (!token || !user) return;
-    request("/api/mobile/home").then(setHome).catch(() => undefined);
-    request("/api/mobile/member?feature=notifications&limit=8").then((data) => setNotices(data.items ?? [])).catch(() => undefined);
-    request("/api/mobile/community?limit=20").then((data) => setPosts(data.items ?? [])).catch(() => undefined);
-    request("/api/mobile/forms?limit=20").then((data) => setForms(data.items ?? [])).catch(() => undefined);
-    request("/api/mobile/permissions").then((data) => { setPermissions(data.items ?? []); setPermissionAllowed(data.allowed !== false); }).catch(() => undefined);
-    if (!("PushManager" in window) || !("serviceWorker" in navigator)) { setPushStatus("unsupported"); return; }
-    navigator.serviceWorker.ready.then((registration) => registration.pushManager.getSubscription()).then((subscription) => {
-      if (subscription) setPushStatus("enabled");
-    }).catch(() => undefined);
-  // Loading happens once after a valid mobile session is restored.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    let active = true;
+    const roleFeatures = mobileVisibleFeatures(user);
+    const fallbackCaps = permissionCapabilities(user.permissions);
+
+    async function fetchJson(path: string) {
+      const response = await fetch(path, {
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+      });
+      if (response.status === 401) {
+        window.localStorage.removeItem(tokenKey);
+        if (active) {
+          setToken(null);
+          setUser(null);
+        }
+        throw new Error("Unauthorized");
+      }
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error();
+      return payload;
+    }
+
+    fetchJson("/api/mobile/member?feature=notifications&limit=20")
+      .then((data) => { if (active) setNotices(data.items ?? []); })
+      .catch(() => undefined);
+    fetchJson("/api/mobile/community?limit=20")
+      .then((data) => { if (active) setPosts(data.items ?? []); })
+      .catch(() => undefined);
+
+    if (roleFeatures.forms) {
+      fetchJson("/api/mobile/forms")
+        .then((data) => {
+          if (!active) return;
+          setForms(data.items ?? []);
+          setFormResults(data.my_results ?? []);
+        })
+        .catch(() => undefined);
+    }
+
+    if (roleFeatures.permission) {
+      fetchJson("/api/mobile/permissions")
+        .then((data) => {
+          if (!active) return;
+          setPermissions(data.items ?? []);
+          setPermissionCaps(data.permissions ?? fallbackCaps);
+          setPermissionUsers(data.users ?? []);
+        })
+        .catch(() => undefined);
+    }
+
+    if (roleFeatures.disciplineDpt) {
+      fetchJson("/api/mobile/discipline")
+        .then((data) => { if (active) setDisciplineData(data); })
+        .catch(() => undefined);
+    }
+
+    if (roleFeatures.hasAdminWorkspace) {
+      fetchJson("/api/mobile/admin")
+        .then((data) => { if (active) setAdminSummary(data); })
+        .catch(() => undefined);
+    }
+
+    if (roleFeatures.announcementsManage) {
+      fetchJson("/api/mobile/admin/announcements")
+        .then((data) => { if (active) setAnnouncements(data.items ?? []); })
+        .catch(() => undefined);
+    } else if (roleFeatures.announcements) {
+      fetchJson("/api/mobile/member?feature=announcements")
+        .then((data) => { if (active) setAnnouncements(data.items ?? []); })
+        .catch(() => undefined);
+    }
+
+    if (roleFeatures.musicDpt) {
+      fetchJson("/api/mobile/admin/music")
+        .then((data) => { if (active) setSongs(data.items ?? []); })
+        .catch(() => undefined);
+    } else if (roleFeatures.playlists) {
+      fetchJson("/api/mobile/member?feature=music")
+        .then((data) => { if (active) setSongs(data.items ?? []); })
+        .catch(() => undefined);
+    }
+
+    if (roleFeatures.contributions) {
+      fetchJson("/api/mobile/member?feature=contributions")
+        .then((data) => { if (active) setMemberFinance(data); })
+        .catch(() => undefined);
+    }
+    if (roleFeatures.financeDpt) {
+      fetchJson("/api/mobile/admin/finance")
+        .then((data) => { if (active) setAdminFinance(data); })
+        .catch(() => undefined);
+    }
+    if (roleFeatures.performance) {
+      fetchJson("/api/mobile/member?feature=performance")
+        .then((data) => { if (active) setPerformanceData(data); })
+        .catch(() => undefined);
+    }
+
+    setPushChecked(false);
+    if ("PushManager" in window && "serviceWorker" in navigator) {
+      navigator.serviceWorker.ready
+        .then((registration) => registration.pushManager.getSubscription())
+        .then((subscription) => {
+          if (active && subscription) setPushStatus("enabled");
+        })
+        .catch(() => undefined)
+        .finally(() => { if (active) setPushChecked(true); });
+    } else {
+      setPushChecked(true);
+    }
+
+    return () => { active = false; };
+    // Loading happens once after a valid mobile session is restored.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token, user?.id]);
 
+  useEffect(() => {
+    if (!user || !pushChecked || pushStatus !== "idle") return;
+    if (window.localStorage.getItem(pushPromptKey(user.id))) return;
+    setPushPromptOpen(true);
+  }, [pushChecked, pushStatus, user]);
+
+  async function refreshAdminSummary() {
+    if (!features.hasAdminWorkspace) return;
+    await request("/api/mobile/admin")
+      .then(setAdminSummary)
+      .catch(() => undefined);
+  }
+
   async function signIn(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setLoginBusy(true); setError("");
+    event.preventDefault();
+    setLoginBusy(true);
+    setError("");
     try {
-      const response = await fetch("/api/mobile/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, password }) });
+      const response = await fetch("/api/mobile/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password }),
+      });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(messageFrom(payload, "Unable to sign in."));
       window.localStorage.setItem(tokenKey, payload.access_token);
-      setToken(payload.access_token); setUser(payload.user); setPassword("");
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "Unable to sign in."); }
-    finally { setLoginBusy(false); }
+      setToken(payload.access_token);
+      setUser(payload.user);
+      setPassword("");
+      setTab("home");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Unable to sign in.");
+    } finally {
+      setLoginBusy(false);
+    }
+  }
+
+  function signInWithGoogle() {
+    const query = new URLSearchParams({ next: "/app?mobile_google=1" });
+    window.location.assign(`/api/auth/google?${query.toString()}`);
   }
 
   async function sendPost(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault(); if (!communityText.trim()) return;
-    setCommunityBusy(true); setError("");
+    event.preventDefault();
+    if (!communityText.trim()) return;
+    setCommunityBusy(true);
+    setError("");
     try {
-      const data = await request("/api/mobile/community", { method: "POST", body: JSON.stringify({ body: communityText.trim() }) });
-      setPosts((current) => [data.item, ...current]); setCommunityText("");
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "Unable to send message."); }
-    finally { setCommunityBusy(false); }
+      const data = await request("/api/mobile/community", {
+        method: "POST",
+        body: JSON.stringify({ body: communityText.trim() }),
+      });
+      setPosts((current) => [data.item, ...current]);
+      setCommunityText("");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Unable to send message.");
+    } finally {
+      setCommunityBusy(false);
+    }
   }
 
-  async function submitPermission(data: { type: string; start_date: string; end_date: string; reason: string }) {
-    setPermissionBusy(true); setError("");
-    try { const result = await request("/api/mobile/permissions", { method: "POST", body: JSON.stringify(data) }); setPermissions((current) => [result.item, ...current]); }
-    catch (reason) { setError(reason instanceof Error ? reason.message : "Unable to submit your request."); }
-    finally { setPermissionBusy(false); }
+  async function savePermission(
+    data: { user_id?: number; type: string; start_date: string; end_date: string; reason: string },
+    id?: number,
+  ) {
+    setPermissionBusy(true);
+    setError("");
+    try {
+      const result = await request("/api/mobile/permissions", {
+        method: id ? "PATCH" : "POST",
+        body: JSON.stringify(id ? { ...data, id, action: "update" } : data),
+      });
+      if (result.item) {
+        setPermissions((current) =>
+          id ? current.map((item) => (item.id === id ? result.item : item)) : [result.item, ...current],
+        );
+      }
+      await refreshAdminSummary();
+      return true;
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Unable to submit your request.");
+      return false;
+    } finally {
+      setPermissionBusy(false);
+    }
+  }
+
+  async function approvePermission(id: number) {
+    setPermissionBusy(true);
+    setError("");
+    try {
+      const result = await request("/api/mobile/permissions", {
+        method: "PATCH",
+        body: JSON.stringify({ action: "approve", id }),
+      });
+      if (result.item) {
+        setPermissions((current) => current.map((item) => (item.id === id ? result.item : item)));
+      }
+      await refreshAdminSummary();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Unable to approve the request.");
+    } finally {
+      setPermissionBusy(false);
+    }
+  }
+
+  async function rejectPermission(id: number, rejectionReason: string) {
+    setPermissionBusy(true);
+    setError("");
+    try {
+      const result = await request("/api/mobile/permissions", {
+        method: "PATCH",
+        body: JSON.stringify({ action: "reject", id, rejection_reason: rejectionReason }),
+      });
+      if (result.item) {
+        setPermissions((current) => current.map((item) => (item.id === id ? result.item : item)));
+      }
+      await refreshAdminSummary();
+      return true;
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Unable to reject the request.");
+      return false;
+    } finally {
+      setPermissionBusy(false);
+    }
+  }
+
+  async function deletePermission(id: number) {
+    setPermissionBusy(true);
+    setError("");
+    try {
+      await request(`/api/mobile/permissions?id=${id}`, { method: "DELETE" });
+      setPermissions((current) => current.filter((item) => item.id !== id));
+      await refreshAdminSummary();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Unable to delete the request.");
+    } finally {
+      setPermissionBusy(false);
+    }
+  }
+
+  async function saveDiscipline(body: unknown) {
+    setDisciplineBusy(true);
+    setError("");
+    try {
+      await request("/api/mobile/discipline", { method: "POST", body: JSON.stringify(body) });
+      const data = await request("/api/mobile/discipline");
+      setDisciplineData(data);
+      return true;
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Unable to save Discipline.");
+      return false;
+    } finally {
+      setDisciplineBusy(false);
+    }
+  }
+
+  async function resolveDiscipline(id: number, notes: string) {
+    setDisciplineBusy(true);
+    setError("");
+    try {
+      await request("/api/mobile/discipline", { method: "PATCH", body: JSON.stringify({ action: "resolve-record", id, notes }) });
+      const data = await request("/api/mobile/discipline");
+      setDisciplineData(data);
+      return true;
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Unable to resolve this record.");
+      return false;
+    } finally {
+      setDisciplineBusy(false);
+    }
+  }
+
+  async function createAnnouncement(data: { title: string; content: string; priority: "normal" | "high" | "urgent" }) {
+    setFeatureBusy(true);
+    setError("");
+    try {
+      const result = await request("/api/mobile/admin/announcements", {
+        method: "POST",
+        body: JSON.stringify(data),
+      });
+      if (result.item) setAnnouncements((current) => [result.item, ...current]);
+      await refreshAdminSummary();
+      return true;
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Unable to publish announcement.");
+      return false;
+    } finally {
+      setFeatureBusy(false);
+    }
+  }
+
+  async function createSong(data: { title: string; artist?: string; tempo?: number | null }) {
+    setFeatureBusy(true);
+    setError("");
+    try {
+      const result = await request("/api/mobile/admin/music", {
+        method: "POST",
+        body: JSON.stringify(data),
+      });
+      if (result.item) setSongs((current) => [result.item, ...current]);
+      await refreshAdminSummary();
+      return true;
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Unable to add song.");
+      return false;
+    } finally {
+      setFeatureBusy(false);
+    }
   }
 
   async function install() {
-    if (deferredPrompt) { await deferredPrompt.prompt(); setDeferredPrompt(null); return; }
+    if (deferredPrompt) {
+      await deferredPrompt.prompt();
+      setDeferredPrompt(null);
+      return;
+    }
     setError("On iPhone: tap Share, then Add to Home Screen. On Android: use your browser menu and choose Install app.");
   }
 
-  function signOut() { window.localStorage.removeItem(tokenKey); setToken(null); setUser(null); setTab("home"); }
-
-  async function enablePush() {
-    setPushBusy(true); setError("");
+  async function filterPerformanceRange(from: string, to: string) {
+    setPerformanceBusy(true);
+    setError("");
     try {
-      if (!("PushManager" in window) || !("serviceWorker" in navigator)) throw new Error("Notifications are not supported by this browser. On iPhone, install the app to the Home Screen first.");
-      const config = await request("/api/mobile/web-push");
-      if (!config.enabled || !config.public_key) { setPushStatus("unavailable"); throw new Error("Notifications are not configured yet. Please ask an administrator to add the VAPID keys in Vercel."); }
-      const permission = await Notification.requestPermission();
-      if (permission !== "granted") throw new Error("Notifications were not allowed. You can enable them later in your device settings.");
-      const registration = await navigator.serviceWorker.ready;
-      const subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: vapidKey(config.public_key) });
-      await request("/api/mobile/web-push", { method: "POST", body: JSON.stringify(subscription) });
-      setPushStatus("enabled");
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "Unable to enable notifications."); }
-    finally { setPushBusy(false); }
+      const params = new URLSearchParams({ feature: "performance", from, to });
+      const data = await request(`/api/mobile/member?${params.toString()}`);
+      setPerformanceData(data);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Unable to load performance details.");
+    } finally {
+      setPerformanceBusy(false);
+    }
   }
 
-  if (loading) return <main className="grid min-h-dvh place-items-center bg-slate-950 text-white"><LoaderCircle className="size-7 animate-spin" /></main>;
+  async function loadFormDetail(formId: number) {
+    return request(`/api/mobile/forms/${formId}`) as Promise<MobileFormDetailPayload>;
+  }
 
-  if (!user) return (
-    <main className="grid min-h-dvh place-items-center bg-[radial-gradient(circle_at_top,#2563eb,transparent_45%),linear-gradient(155deg,#0f172a,#020617)] px-5 py-10 text-white">
-      <section className="w-full max-w-sm rounded-[2rem] border border-white/15 bg-slate-950/65 p-7 shadow-2xl backdrop-blur">
-        <div className="grid size-14 place-items-center rounded-2xl bg-blue-600 shadow-lg"><Church className="size-7" /></div>
-        <p className="mt-7 text-xs font-bold uppercase tracking-[0.2em] text-blue-300">Reverence Worship Team</p>
-        <h1 className="mt-2 font-serif text-4xl font-bold">Welcome</h1>
-        <p className="mt-3 leading-6 text-slate-300">Sign in once to use your personal member app. You will stay signed in on this device.</p>
-        <form className="mt-7 grid gap-4" onSubmit={signIn}>
-          <label className="grid gap-1.5 text-sm font-medium">Email<input value={email} onChange={(event) => setEmail(event.target.value)} type="email" autoComplete="email" required className="rounded-xl border border-white/15 bg-white/10 px-4 py-3 text-white outline-none placeholder:text-slate-400 focus:border-blue-400" /></label>
-          <label className="grid gap-1.5 text-sm font-medium">Password<input value={password} onChange={(event) => setPassword(event.target.value)} type="password" autoComplete="current-password" required className="rounded-xl border border-white/15 bg-white/10 px-4 py-3 text-white outline-none focus:border-blue-400" /></label>
-          {error ? <p className="rounded-xl bg-rose-500/15 px-3 py-2 text-sm text-rose-200">{error}</p> : null}
-          <button disabled={loginBusy} className="mt-2 flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-3 font-bold transition hover:bg-blue-500 disabled:opacity-60">{loginBusy ? <LoaderCircle className="size-5 animate-spin" /> : null}Sign in</button>
-        </form>
-        <button onClick={install} className="mt-5 flex w-full items-center justify-center gap-2 text-sm font-semibold text-blue-200"><Download className="size-4" />Install this app</button>
-      </section>
-    </main>
-  );
+  async function submitFormInApp(formId: number, formData: FormData) {
+    const response = await fetch(`/api/mobile/forms/${formId}`, {
+      method: "POST",
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: formData,
+    });
+    if (response.status === 401) {
+      window.localStorage.removeItem(tokenKey);
+      setToken(null);
+      setUser(null);
+      return { ok: false, message: "Your sign-in has ended. Please sign in again." };
+    }
+    const payload = await response.json().catch(() => ({}));
+    return {
+      ok: Boolean(response.ok && payload.ok),
+      message: messageFrom(payload, "Unable to submit this form."),
+      score: payload.score ?? null,
+      earnedPoints: payload.earnedPoints ?? null,
+      totalPoints: payload.totalPoints ?? null,
+      responseDetails: payload.responseDetails ?? [],
+      submissionId: payload.submissionId,
+    };
+  }
 
-  const unread = notices.filter((notice) => !notice.read).length;
+  async function loadSubmissionDetail(submissionId: number) {
+    return request(`/api/mobile/forms/submissions/${submissionId}`) as Promise<MobileSubmissionDetailPayload>;
+  }
+
+  async function refreshMobileForms() {
+    const data = await request("/api/mobile/forms");
+    setForms(data.items ?? []);
+    setFormResults(data.my_results ?? []);
+  }
+
+  function openPerformance(nextType: MobilePerformanceType = "attendance") {
+    setPerformanceType(nextType);
+    setTab("performance");
+  }
+
+  async function markNoticeRead(notificationId: number) {
+    setNotices((current) =>
+      current.map((item) => (item.id === notificationId ? { ...item, read: true } : item)),
+    );
+    await request("/api/mobile/member", {
+      method: "PATCH",
+      body: JSON.stringify({ notification_id: notificationId }),
+    }).catch(() => undefined);
+  }
+
+  async function markAllNoticesRead() {
+    setNotificationsBusy(true);
+    setNotices((current) => current.map((item) => ({ ...item, read: true })));
+    try {
+      await request("/api/mobile/member", {
+        method: "PATCH",
+        body: JSON.stringify({ mark_all_read: true }),
+      });
+    } catch {
+      // Optimistic update already applied; ignore transient failure.
+    } finally {
+      setNotificationsBusy(false);
+    }
+  }
+
+  function resolveNoticeTab(notice: Notice): Tab | null {
+    const link = (notice.link ?? "").toLowerCase();
+    const type = (notice.type ?? "").toLowerCase();
+    if ((type === "permission" || link.includes("/admin/discipline")) && features.permission) return "permission";
+    if ((type === "form" || link.includes("/admin/forms")) && features.forms) return "forms";
+    if ((type === "announcement" || link.includes("/admin/announcements")) && (features.announcements || features.announcementsManage)) {
+      return "announcements";
+    }
+    if ((type.includes("expense") || type.includes("finance") || link.includes("/admin/finance") || link.includes("/admin/contributions")) && (features.financeDpt || features.contributions)) {
+      return "finance";
+    }
+    if (link.includes("/admin/music") && (features.playlists || features.musicDpt)) return "music";
+    if (link.includes("/admin/community")) return "community";
+    if (features.hasAdminWorkspace && (type === "pending_user" || type === "task")) return "workspace";
+    return null;
+  }
+
+  function openNotice(notice: Notice) {
+    setNotificationsOpen(false);
+    setPushPromptOpen(false);
+    setPushChecked(false);
+    setPushStatus("idle");
+    if (!notice.read) void markNoticeRead(notice.id);
+    const targetTab = resolveNoticeTab(notice);
+    if (targetTab) setTab(targetTab);
+  }
+
+  function signOut() {
+    window.localStorage.removeItem(tokenKey);
+    setToken(null);
+    setUser(null);
+    setAdminSummary(null);
+    setPermissions([]);
+    setPermissionUsers([]);
+    setPerformanceData(null);
+    setForms([]);
+    setFormResults([]);
+    setNotificationsOpen(false);
+    setTab("home");
+  }
+
+  function dismissPushPrompt() {
+    if (user) window.localStorage.setItem(pushPromptKey(user.id), "1");
+    setPushPromptOpen(false);
+  }
+
+  async function enablePush() {
+    setPushBusy(true);
+    setError("");
+    try {
+      if (!("PushManager" in window) || !("serviceWorker" in navigator)) {
+        setPushStatus("unsupported");
+        throw new Error("Notifications are not supported by this browser. On iPhone, install the app to the Home Screen first.");
+      }
+      const permission = await Notification.requestPermission();
+      if (permission !== "granted") {
+        throw new Error("Notifications were not allowed. You can enable them later in your device settings.");
+      }
+      const config = await request("/api/mobile/web-push");
+      if (!config.enabled || !config.public_key) {
+        setPushStatus("unavailable");
+        throw new Error("Notifications are not configured yet. Please ask an administrator to add the VAPID keys in Vercel.");
+      }
+      const registration = await navigator.serviceWorker.ready;
+      const subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: vapidKey(config.public_key),
+      });
+      await request("/api/mobile/web-push", { method: "POST", body: JSON.stringify(subscription) });
+      setPushStatus("enabled");
+      return true;
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Unable to enable notifications.");
+      return false;
+    } finally {
+      setPushBusy(false);
+    }
+  }
+
+  if (loading) {
+    return (
+      <main className="grid min-h-dvh place-items-center bg-slate-950 text-white">
+        <LoaderCircle className="size-7 animate-spin" />
+      </main>
+    );
+  }
+
+  if (!user) {
+    return (
+      <main className="grid min-h-dvh place-items-center bg-[radial-gradient(circle_at_top,rgba(37,99,235,.16),transparent_18rem),linear-gradient(180deg,#eff6ff_0%,#fff_48%,#f8fafc_100%)] px-4 py-6 text-slate-900">
+        <section className="w-full max-w-sm overflow-hidden rounded-[1.25rem] bg-white shadow-[0_18px_45px_rgba(30,64,175,.14)]">
+          <div className="flex justify-center px-6 pt-6">
+            <Image
+              src="/reverence-logo-transparent.png"
+              alt="Reverence Worship Team"
+              width={280}
+              height={123}
+              sizes="280px"
+              className="h-auto w-full max-w-[280px] object-contain"
+              priority
+            />
+          </div>
+          <div className="p-6">
+          <h1 className="font-serif text-[1.8rem] font-extrabold text-slate-900">Sign In</h1>
+          <form className="mt-6 grid gap-4" onSubmit={signIn}>
+            <label className="grid gap-1.5 text-sm font-semibold text-slate-700">
+              Email Address
+              <input
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                type="email"
+                autoComplete="email"
+                required
+                placeholder="name@example.com"
+                className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-slate-900 outline-none placeholder:text-slate-400 focus:border-blue-500 focus:ring-4 focus:ring-blue-100"
+              />
+            </label>
+            <label className="grid gap-1.5 text-sm font-semibold text-slate-700">
+              Password
+              <input
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                type="password"
+                autoComplete="current-password"
+                required
+                placeholder="Enter password"
+                className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-slate-900 outline-none placeholder:text-slate-400 focus:border-blue-500 focus:ring-4 focus:ring-blue-100"
+              />
+            </label>
+            {error ? <p className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</p> : null}
+            <button
+              disabled={loginBusy}
+              className="mt-2 flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-3 font-bold text-white transition hover:bg-blue-700 disabled:opacity-60"
+            >
+              {loginBusy ? <LoaderCircle className="size-5 animate-spin" /> : null}
+              Sign in
+            </button>
+          </form>
+          <div className="my-5 flex items-center gap-3">
+            <span className="h-px flex-1 bg-slate-200" />
+            <span className="text-xs font-medium text-slate-400">or</span>
+            <span className="h-px flex-1 bg-slate-200" />
+          </div>
+          <button
+            type="button"
+            onClick={signInWithGoogle}
+            className="flex w-full items-center justify-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-bold text-slate-700 shadow-sm transition hover:border-blue-200 hover:bg-blue-50/50"
+          >
+            <span className="flex size-6 items-center justify-center rounded-full bg-white shadow-sm ring-1 ring-slate-100" aria-hidden="true">
+              <svg viewBox="0 0 24 24" className="size-4">
+                <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
+                <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
+                <path fill="#FBBC05" d="M5.84 14.1c-.22-.66-.35-1.36-.35-2.1s.13-1.44.35-2.1V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l3.66-2.84z" />
+                <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06L5.84 9.9C6.71 7.31 9.14 5.38 12 5.38z" />
+              </svg>
+            </span>
+            Continue with Google
+          </button>
+          </div>
+        </section>
+      </main>
+    );
+  }
+
+  const pendingPermissionsCount = permissions.filter((item) => item.status === "pending").length;
+  const headerTitles: Record<Exclude<Tab, "home">, { title: string; subtitle: string }> = {
+    bible: { title: "Bible", subtitle: "Read, reflect, and grow in the Word." },
+    community: { title: "Chats", subtitle: "Talk with the Reverence family." },
+    discipline: { title: "Discipline", subtitle: "Attendance sessions and member discipline records." },
+    permission: {
+      title: permissionCaps.view_all ? "Permission Requests" : "Permission Request",
+      subtitle: permissionCaps.approve
+        ? "Review, approve, reject, or submit absence requests."
+        : "Send and track your absence requests.",
+    },
+    performance: { title: "My Performance", subtitle: "Attendance, communication, discipline, and contribution." },
+    workspace: { title: "Role Workspace", subtitle: "Tools and modules available for your role." },
+    announcements: { title: "Announcements", subtitle: "Ministry updates and team notices." },
+    music: { title: "Music & Songs", subtitle: "Songs and worship repertoire." },
+    finance: { title: features.financeDpt ? "Finance" : "My Contributions", subtitle: "Contributions and payment records." },
+    forms: { title: "Forms", subtitle: "Active spiritual forms and commitments." },
+    profile: { title: "Profile", subtitle: "Your Reverence account, roles, and preferences." },
+  };
+
   return (
     <main className="min-h-dvh bg-slate-100 text-slate-900">
       <div className="mx-auto min-h-dvh max-w-md bg-white pb-24 shadow-2xl shadow-slate-950/10">
-        {tab !== "home" ? <header className="border-b border-slate-100 bg-white px-5 py-5"><h1 className="text-[22px] font-bold">{tab === "bible" ? "Bible" : tab === "community" ? "Chats" : tab === "permission" ? "Permission request" : tab[0].toUpperCase() + tab.slice(1)}</h1><p className="mt-1 text-[11px] text-slate-500">{tab === "bible" ? "Read, reflect, and grow in the Word." : tab === "community" ? "Talk with the Reverence family." : tab === "discover" ? "Find your next step in the community." : tab === "permission" ? "Send and track your absence request." : "Your Reverence account and preferences."}</p></header> : null}
+        {tab !== "home" ? (
+          <header className="border-b border-slate-100 bg-white px-5 py-4">
+            <div className="flex items-center gap-3">
+              <button
+                onClick={() => setMenuOpen(true)}
+                className="grid size-9 place-items-center rounded-xl bg-blue-50 text-blue-800"
+                aria-label="Open menu"
+              >
+                <Menu className="size-5" />
+              </button>
+              <div>
+                <h1 className="text-[22px] font-bold">{headerTitles[tab].title}</h1>
+                <p className="mt-1 text-[11px] text-slate-500">{headerTitles[tab].subtitle}</p>
+              </div>
+            </div>
+          </header>
+        ) : null}
+
         <section className={tab === "home" ? "" : "px-5 py-5"}>
-          {error ? <p className="mb-4 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-800">{error}</p> : null}
-          {tab === "home" ? <HomeView user={user} home={home} notices={notices} onMenu={() => setMenuOpen(true)} onCommunity={() => setTab("community")} onBible={() => setTab("bible")} onPermission={() => setTab("permission")} onDiscover={() => setTab("discover")} /> : null}
+          {error ? (
+            <div className="mb-4 flex items-start justify-between gap-2 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-800">
+              <p>{error}</p>
+              <button onClick={() => setError("")} aria-label="Dismiss message" className="shrink-0 text-amber-600">
+                <X className="size-4" />
+              </button>
+            </div>
+          ) : null}
+
+          {tab === "home" ? (
+            <HomeView
+              user={user}
+              features={features}
+              adminSummary={adminSummary}
+              performanceData={performanceData}
+              pendingPermissionsCount={pendingPermissionsCount}
+              notices={notices}
+              notificationsOpen={notificationsOpen}
+              notificationsBusy={notificationsBusy}
+              onToggleNotifications={() => setNotificationsOpen((current) => !current)}
+              onCloseNotifications={() => setNotificationsOpen(false)}
+              onOpenNotice={openNotice}
+              onMarkNoticeRead={(id) => void markNoticeRead(id)}
+              onMarkAllNoticesRead={() => void markAllNoticesRead()}
+              onMenu={() => {
+                setNotificationsOpen(false);
+                setMenuOpen(true);
+              }}
+              onNavigate={(nextTab) => {
+                setNotificationsOpen(false);
+                setTab(nextTab);
+              }}
+              onOpenPerformance={(type) => {
+                setNotificationsOpen(false);
+                openPerformance(type);
+              }}
+            />
+          ) : null}
+
           {tab === "bible" ? <BibleView /> : null}
-          {tab === "community" ? <CommunityView userId={user.id} posts={posts} text={communityText} busy={communityBusy} onText={setCommunityText} onSubmit={sendPost} /> : null}
-          {tab === "discover" ? <DiscoverView forms={forms} /> : null}
-          {tab === "permission" ? <PermissionView allowed={permissionAllowed} items={permissions} busy={permissionBusy} onSubmit={submitPermission} /> : null}
-          {tab === "profile" ? <ProfileView user={user} notices={notices} pushStatus={pushStatus} pushBusy={pushBusy} onEnablePush={enablePush} onInstall={install} onSignOut={signOut} /> : null}
+
+          {tab === "community" ? (
+            <CommunityView
+              userId={user.id}
+              posts={posts}
+              text={communityText}
+              busy={communityBusy}
+              onText={setCommunityText}
+              onSubmit={sendPost}
+            />
+          ) : null}
+
+
+          {tab === "permission" ? (
+            <MobilePermissionView
+              currentUserId={user.id}
+              permissions={permissionCaps}
+              users={permissionUsers}
+              items={permissions}
+              busy={permissionBusy}
+              onSave={savePermission}
+              onApprove={approvePermission}
+              onReject={rejectPermission}
+              onDelete={deletePermission}
+            />
+          ) : null}
+
+          {tab === "discipline" ? (
+            <MobileDisciplineView
+              data={disciplineData}
+              busy={disciplineBusy}
+              onSave={saveDiscipline}
+              onResolve={resolveDiscipline}
+              onOpenPermissions={() => setTab("permission")}
+            />
+          ) : null}
+
+          {tab === "performance" ? (
+            <MobilePerformanceView
+              data={performanceData}
+              activeType={performanceType}
+              onSelectType={setPerformanceType}
+              busy={performanceBusy}
+              onFilterRange={filterPerformanceRange}
+            />
+          ) : null}
+
+          {tab === "workspace" ? (
+            <MobileWorkspaceView
+              features={features}
+              summary={adminSummary}
+              onOpenTab={(nextTab) => setTab(nextTab)}
+            />
+          ) : null}
+
+          {tab === "announcements" ? (
+            <MobileAnnouncementsView
+              canCreate={features.announcementsManage}
+              items={announcements}
+              busy={featureBusy}
+              onCreate={createAnnouncement}
+            />
+          ) : null}
+
+          {tab === "music" ? (
+            <MobileMusicView
+              canManageSongs={features.manageSongs}
+              songs={songs}
+              busy={featureBusy}
+              onCreateSong={createSong}
+            />
+          ) : null}
+
+          {tab === "finance" ? (
+            <MobileFinanceView
+              showAdminFinance={features.financeDpt}
+              memberFinance={memberFinance}
+              adminFinance={adminFinance}
+            />
+          ) : null}
+
+          {tab === "forms" ? (
+            <MobileFormsView
+              forms={forms}
+              results={formResults}
+              canManageForms={features.intercessionDpt}
+              onLoadFormDetail={loadFormDetail}
+              onSubmitForm={submitFormInApp}
+              onLoadSubmissionDetail={loadSubmissionDetail}
+              onSubmittedRefresh={refreshMobileForms}
+            />
+          ) : null}
+
+          {tab === "profile" ? (
+            <ProfileView
+              user={user}
+              notices={notices}
+              pushStatus={pushStatus}
+              pushBusy={pushBusy}
+              onEnablePush={enablePush}
+              onInstall={install}
+              onSignOut={signOut}
+            />
+          ) : null}
         </section>
+
+        {pushPromptOpen ? (
+          <PushPermissionPrompt
+            busy={pushBusy}
+            onEnable={async () => { if (await enablePush()) dismissPushPrompt(); }}
+            onClose={dismissPushPrompt}
+          />
+        ) : null}
+
         <nav className="fixed inset-x-0 bottom-0 z-20 mx-auto flex max-w-md justify-around border-t border-slate-200 bg-white px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2">
-          <NavButton active={tab === "home"} onClick={() => setTab("home")} icon={<Home />} label="Home" /><NavButton active={tab === "bible"} onClick={() => setTab("bible")} icon={<BookOpen />} label="Bible" /><NavButton active={tab === "community"} onClick={() => setTab("community")} icon={<MessageCircle />} label="Chats" /><NavButton active={tab === "discover"} onClick={() => setTab("discover")} icon={<Sparkles />} label="Discover" /><NavButton active={tab === "profile"} onClick={() => setTab("profile")} icon={<UserRound />} label="Profile" />
+          <NavButton active={tab === "home"} onClick={() => setTab("home")} icon={<Home />} label="Home" />
+          <NavButton
+            active={tab === "community"}
+            onClick={() => setTab("community")}
+            icon={<MessageCircle />}
+            label="Chats"
+          />
+          <NavButton active={tab === "bible"} onClick={() => setTab("bible")} icon={<BookOpen />} label="Bible" />
+          <NavButton active={menuOpen} onClick={() => setMenuOpen(true)} icon={<Menu />} label="More" />
         </nav>
-        {menuOpen ? <MobileMenu user={user} onClose={() => setMenuOpen(false)} onNavigate={(nextTab) => { setTab(nextTab); setMenuOpen(false); }} onSignOut={signOut} /> : null}
+
+        {menuOpen ? (
+          <MobileMenu
+            user={user}
+            features={features}
+            pendingPermissionsCount={pendingPermissionsCount}
+            onClose={() => setMenuOpen(false)}
+            onNavigate={(nextTab) => {
+              setTab(nextTab);
+              setMenuOpen(false);
+            }}
+            onSignOut={signOut}
+          />
+        ) : null}
       </div>
     </main>
   );
 }
 
-function NavButton({ active, onClick, icon, label }: { active: boolean; onClick: () => void; icon: React.ReactNode; label: string }) { return <button onClick={onClick} className={`grid min-w-16 place-items-center gap-1 rounded-xl px-2 py-1 text-[11px] font-semibold ${active ? "text-blue-600" : "text-slate-400"}`}>{icon}<span>{label}</span></button>; }
-function HomeView({ user, home, notices, onMenu, onCommunity, onBible, onPermission, onDiscover }: { user: MobileUser; home: HomeContent | null; notices: Notice[]; onMenu: () => void; onCommunity: () => void; onBible: () => void; onPermission: () => void; onDiscover: () => void }) {
-  return <article className="min-h-full bg-[#f3f6ff] pb-6">
-    <header className="h-[117px] rounded-b-[28px] bg-[linear-gradient(105deg,#052e80d9,#0a61c3ba),url('/uploads/landing/1783755893911-b844c185-1e49-4933-b081-46539e658cae-cgoerqtlcynywc93sxd0.jpg')] bg-cover bg-center px-[18px] pt-4 text-white">
-      <div className="flex items-center gap-3"><button onClick={onMenu} className="text-white" aria-label="Open menu"><Menu className="size-6" /></button><img src="/reverence-landingpage.png" alt="Reverence Worship Team" className="h-12 w-36 object-contain object-left" /><button onClick={onDiscover} className="relative ml-auto text-white" aria-label="Notifications"><Bell className="size-5" />{notices.filter((notice) => !notice.read).length ? <i className="absolute -right-2 -top-2 grid size-3 place-items-center rounded-full bg-rose-500 text-[7px] not-italic">{Math.min(notices.filter((notice) => !notice.read).length, 9)}</i> : null}</button><button onClick={onDiscover} className="grid size-8 place-items-center rounded-full border-2 border-white/60 bg-amber-200 text-[10px] font-bold text-amber-900">{user.name.slice(0, 2).toUpperCase()}</button></div>
-    </header>
-    <main className="-mt-4 px-[13px]">
-      <RollingNotification notices={notices} onOpen={onDiscover} />
-      <section className="mt-3 rounded-[15px] bg-white p-3 shadow-lg shadow-blue-950/10"><div className="flex items-center justify-between"><h2 className="text-[13px] font-bold"><span className="mr-1 text-blue-600">◫</span>My Performance</h2><button className="inline-flex items-center gap-0.5 rounded-lg bg-blue-50 px-2 py-1 text-[9px] font-bold text-blue-800">View details <ChevronRight className="size-3" /></button></div><div className="mt-3 grid grid-cols-4">{[["92%","Attendance","border-blue-200 text-blue-700"],["88%","Participation","border-emerald-200 text-emerald-700"],["85%","Discipline","border-violet-200 text-violet-700"],["90%","Contribution","border-amber-200 text-amber-700"]].map(([value,label,style]) => <button key={label} className="grid place-items-center border-r border-slate-100 last:border-0"><span className={`grid size-11 place-items-center rounded-full border-[5px] text-[10px] font-extrabold ${style}`}>{value}</span><b className="mt-1 text-[8px] text-slate-700">{label}</b><small className="text-[8px] text-emerald-600">↑ 2%</small></button>)}</div></section>
-      <section className="mt-3 rounded-2xl bg-white p-3 shadow-lg shadow-blue-950/10"><div className="flex items-center justify-between"><h2 className="text-[13px] font-bold"><span className="mr-1 text-blue-600">✦</span>Quick Actions</h2><button onClick={onDiscover} className="text-[10px] font-bold text-blue-700">See More →</button></div><div className="mt-3 grid grid-cols-3 gap-x-3 gap-y-4">{[{ icon:<FileText />, label:"Forms", click:onDiscover },{ icon:<Music />, label:"Music", click:onDiscover },{ icon:<ClipboardList />, label:"Permission", click:onPermission },{ icon:<HandCoins />, label:"Contribution", click:onDiscover },{ icon:<Bell />, label:"Announcements", click:onDiscover },{ icon:<BookOpen />, label:"Read Bible", click:onBible }].map((action) => <button key={action.label} onClick={action.click} className="grid place-items-center text-center"><span className="grid size-14 place-items-center rounded-2xl border border-slate-200 bg-white text-blue-900 shadow-sm">{action.icon}</span><b className="mt-1.5 text-[10px] font-semibold text-slate-700">{action.label}</b></button>)}</div></section>
-    </main>
-  </article>;
+function NavButton({
+  active,
+  onClick,
+  icon,
+  label,
+}: {
+  active: boolean;
+  onClick: () => void;
+  icon: React.ReactNode;
+  label: string;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      className={`grid min-w-16 place-items-center gap-1 rounded-xl px-2 py-1 text-[11px] font-semibold ${active ? "text-blue-600" : "text-slate-400"}`}
+    >
+      {icon}
+      <span>{label}</span>
+    </button>
+  );
 }
+
+function formatNoticeTimeAgo(value: string) {
+  const created = new Date(value).getTime();
+  const diffSeconds = Math.max(0, Math.floor((Date.now() - created) / 1000));
+  if (diffSeconds < 60) return "Just now";
+  const diffMinutes = Math.floor(diffSeconds / 60);
+  if (diffMinutes < 60) return `${diffMinutes}m ago`;
+  const diffHours = Math.floor(diffMinutes / 60);
+  if (diffHours < 24) return `${diffHours}h ago`;
+  const diffDays = Math.floor(diffHours / 24);
+  if (diffDays < 7) return `${diffDays}d ago`;
+  return new Intl.DateTimeFormat("en", { day: "2-digit", month: "short" }).format(new Date(value));
+}
+
+function NoticeIcon({ type }: { type?: string }) {
+  const normalized = (type ?? "").toLowerCase();
+  if (normalized === "announcement") {
+    return (
+      <span className="grid size-8 shrink-0 place-items-center rounded-full bg-blue-100 text-blue-600">
+        <Megaphone className="size-4" />
+      </span>
+    );
+  }
+  if (normalized === "form") {
+    return (
+      <span className="grid size-8 shrink-0 place-items-center rounded-full bg-purple-100 text-purple-600">
+        <ClipboardList className="size-4" />
+      </span>
+    );
+  }
+  if (normalized === "pending_user") {
+    return (
+      <span className="grid size-8 shrink-0 place-items-center rounded-full bg-emerald-100 text-emerald-600">
+        <UserCheck className="size-4" />
+      </span>
+    );
+  }
+  if (normalized === "permission") {
+    return (
+      <span className="grid size-8 shrink-0 place-items-center rounded-full bg-rose-100 text-rose-600">
+        <Gavel className="size-4" />
+      </span>
+    );
+  }
+  if (normalized.includes("expense")) {
+    return (
+      <span className="grid size-8 shrink-0 place-items-center rounded-full bg-emerald-100 text-emerald-600">
+        <HandCoins className="size-4" />
+      </span>
+    );
+  }
+  return (
+    <span className="grid size-8 shrink-0 place-items-center rounded-full bg-blue-100 text-blue-600">
+      <Bell className="size-4" />
+    </span>
+  );
+}
+
+function HomeView({
+  user,
+  features,
+  adminSummary,
+  performanceData,
+  pendingPermissionsCount,
+  notices,
+  notificationsOpen,
+  notificationsBusy,
+  onToggleNotifications,
+  onCloseNotifications,
+  onOpenNotice,
+  onMarkNoticeRead,
+  onMarkAllNoticesRead,
+  onMenu,
+  onNavigate,
+  onOpenPerformance,
+}: {
+  user: MobileUser;
+  features: ReturnType<typeof mobileVisibleFeatures>;
+  adminSummary: AdminDashboardSummary | null;
+  performanceData: MobilePerformanceData | null;
+  pendingPermissionsCount: number;
+  notices: Notice[];
+  notificationsOpen: boolean;
+  notificationsBusy: boolean;
+  onToggleNotifications: () => void;
+  onCloseNotifications: () => void;
+  onOpenNotice: (notice: Notice) => void;
+  onMarkNoticeRead: (id: number) => void;
+  onMarkAllNoticesRead: () => void;
+  onMenu: () => void;
+  onNavigate: (tab: Tab) => void;
+  onOpenPerformance: (type?: MobilePerformanceType) => void;
+}) {
+  const quickActions = [
+    features.forms ? { icon: <FileText />, label: "Forms", click: () => onNavigate("forms") } : null,
+    features.playlists || features.musicDpt
+      ? { icon: <Music />, label: "Music", click: () => onNavigate("music") }
+      : null,
+    features.permission
+      ? {
+          icon: <ClipboardList />,
+          label: features.disciplineDpt && pendingPermissionsCount > 0
+            ? `Permission (${pendingPermissionsCount})`
+            : "Permission",
+          click: () => onNavigate("permission"),
+        }
+      : null,
+    features.disciplineDpt
+      ? { icon: <Gavel />, label: "Discipline", click: () => onNavigate("discipline") }
+      : null,
+    features.contributions || features.financeDpt
+      ? {
+          icon: <HandCoins />,
+          label: features.financeDpt ? "Finance" : "Contribution",
+          click: () => onNavigate("finance"),
+        }
+      : null,
+    features.announcements || features.announcementsManage
+      ? { icon: <Bell />, label: "Announcements", click: () => onNavigate("announcements") }
+      : null,
+    features.bible ? { icon: <BookOpen />, label: "Read Bible", click: () => onNavigate("bible") } : null,
+  ].filter((item): item is NonNullable<typeof item> => item !== null);
+
+  const unreadCount = notices.filter((notice) => !notice.read).length;
+
+  return (
+    <article className="relative min-h-full bg-[#f3f6ff] pb-6">
+      {notificationsOpen ? (
+        <button
+          type="button"
+          aria-label="Close notifications"
+          onClick={onCloseNotifications}
+          className="fixed inset-0 z-30 bg-slate-950/20"
+        />
+      ) : null}
+
+      <header className="relative z-40 h-[117px] rounded-b-[28px] bg-[linear-gradient(105deg,#052e80d9,#0a61c3ba),url('/uploads/landing/1783755893911-b844c185-1e49-4933-b081-46539e658cae-cgoerqtlcynywc93sxd0.jpg')] bg-cover bg-center px-[18px] pt-4 text-white">
+        <div className="flex items-center gap-3">
+          <button onClick={onMenu} className="text-white" aria-label="Open menu">
+            <Menu className="size-6" />
+          </button>
+          <Image
+            src="/reverence-landingpage.png"
+            alt="Reverence Worship Team"
+            width={144}
+            height={48}
+            className="h-12 w-36 object-contain object-left"
+          />
+          <button
+            type="button"
+            onClick={onToggleNotifications}
+            className="relative ml-auto rounded-full p-1 text-white transition hover:bg-white/15"
+            aria-label="Notifications"
+            aria-expanded={notificationsOpen}
+          >
+            <Bell className="size-5" />
+            {unreadCount ? (
+              <i className="absolute -right-1 -top-1 grid size-4 place-items-center rounded-full bg-rose-500 text-[9px] font-bold not-italic ring-2 ring-[#07449c]">
+                {unreadCount > 9 ? "9+" : unreadCount}
+              </i>
+            ) : null}
+          </button>
+          <button
+            onClick={() => onNavigate("profile")}
+            className="grid size-8 place-items-center rounded-full border-2 border-white/60 bg-amber-200 text-[10px] font-bold text-amber-900"
+          >
+            {user.name.slice(0, 2).toUpperCase()}
+          </button>
+        </div>
+
+        {notificationsOpen ? (
+          <div className="absolute inset-x-3 top-[70px] z-50 overflow-hidden rounded-2xl border border-slate-200 bg-white text-slate-900 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+              <div className="flex items-center gap-2">
+                <h3 className="text-sm font-bold text-slate-900">Notifications</h3>
+                {unreadCount > 0 ? (
+                  <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-bold text-blue-700">
+                    {unreadCount} new
+                  </span>
+                ) : null}
+              </div>
+              <div className="flex items-center gap-2">
+                {unreadCount > 0 ? (
+                  <button
+                    type="button"
+                    disabled={notificationsBusy}
+                    onClick={onMarkAllNoticesRead}
+                    className="text-xs font-semibold text-blue-600 hover:text-blue-800 disabled:opacity-50"
+                  >
+                    Mark all read
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={onCloseNotifications}
+                  aria-label="Close notifications"
+                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                >
+                  <X className="size-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
+              {notices.length ? (
+                notices.map((notice) => (
+                  <div
+                    key={notice.id}
+                    className={`relative flex items-start gap-3 px-4 py-3 transition ${
+                      notice.read ? "bg-white" : "bg-blue-50/70"
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onOpenNotice(notice)}
+                      className="flex min-w-0 flex-1 items-start gap-3 text-left"
+                    >
+                      <NoticeIcon type={notice.type} />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-xs font-bold text-slate-900">{notice.title}</span>
+                        <span className="mt-0.5 line-clamp-2 block text-[11px] leading-4 text-slate-600">
+                          {notice.message}
+                        </span>
+                        <span className="mt-1 block text-[10px] font-medium text-slate-400">
+                          {formatNoticeTimeAgo(notice.created_at)}
+                        </span>
+                      </span>
+                      {!notice.read ? <span className="mt-1.5 size-2 shrink-0 rounded-full bg-blue-600" /> : null}
+                    </button>
+                    {!notice.read ? (
+                      <button
+                        type="button"
+                        onClick={() => onMarkNoticeRead(notice.id)}
+                        aria-label={`Mark ${notice.title} as read`}
+                        title="Mark as read"
+                        className="shrink-0 rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                      >
+                        <X className="size-3.5" />
+                      </button>
+                    ) : null}
+                  </div>
+                ))
+              ) : (
+                <div className="px-5 py-8 text-center text-slate-400">
+                  <Bell className="mx-auto mb-2 size-7 opacity-50" />
+                  <p className="text-xs font-medium">No notifications</p>
+                </div>
+              )}
+            </div>
+
+            <div className="border-t border-slate-100 bg-slate-50 px-4 py-2.5 text-center">
+              <button
+                type="button"
+                onClick={() => onNavigate(features.announcements || features.announcementsManage ? "announcements" : "profile")}
+                className="text-xs font-bold text-blue-600 hover:text-blue-800"
+              >
+                {features.announcements || features.announcementsManage ? "View all announcements" : "Notification settings"}
+              </button>
+            </div>
+          </div>
+        ) : null}
+      </header>
+
+      <main className="px-[13px] pt-3">
+        <RollingNotification notices={notices} onOpen={onToggleNotifications} />
+
+        {features.hasAdminWorkspace && adminSummary?.cards.length ? (
+          <section className="mt-3 rounded-[15px] border border-blue-100 bg-white px-3 py-2.5 shadow-sm shadow-blue-950/10">
+            <div className="flex items-center justify-between">
+              <h2 className="text-[13px] font-bold">
+                <span className="mr-1 text-blue-600">◆</span>
+                Admin updates
+              </h2>
+              <button
+                onClick={onMenu}
+                className="inline-flex items-center gap-0.5 text-[10px] font-bold text-blue-700"
+              >
+                All tools <ChevronRight className="size-3" />
+              </button>
+            </div>
+            <div className="mt-2 flex gap-2 overflow-x-auto pb-0.5">
+              {adminSummary.cards.slice(0, 4).map((card) => (
+                <button
+                  key={card.key}
+                  onClick={() => {
+                    if (card.key === "discipline") onNavigate("permission");
+                    else if (card.key === "announcements") onNavigate("announcements");
+                    else if (card.key === "music") onNavigate("music");
+                    else if (card.key === "finance") onNavigate("finance");
+                    else if (card.key === "intercession") onNavigate("forms");
+                    else onMenu();
+                  }}
+                  className="min-w-[108px] rounded-xl bg-blue-50/70 px-2.5 py-2 text-left hover:bg-blue-100"
+                >
+                  <b className="block text-sm font-extrabold text-blue-700">{card.value}</b>
+                  <span className="mt-0.5 block line-clamp-1 text-[9px] font-semibold text-slate-600">{card.label}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+        ) : null}
+
+        {features.performance ? (
+          <section className="mt-3 rounded-[15px] bg-white p-3 shadow-lg shadow-blue-950/10">
+            <div className="flex items-center justify-between">
+              <h2 className="text-[13px] font-bold">
+                <span className="mr-1 text-blue-600">◫</span>
+                My Performance
+              </h2>
+              <button
+                type="button"
+                onClick={() => onOpenPerformance("attendance")}
+                className="inline-flex items-center gap-0.5 rounded-lg bg-blue-50 px-2 py-1 text-[9px] font-bold text-blue-800"
+              >
+                View details <ChevronRight className="size-3" />
+              </button>
+            </div>
+            <div className="mt-3 grid grid-cols-4">
+              {(
+                [
+                  {
+                    type: "attendance",
+                    value: `${performanceData?.metrics.attendance.rate ?? 0}%`,
+                    label: "Attendance",
+                    sub: performanceData
+                      ? `${performanceData.metrics.attendance.present}/${performanceData.metrics.attendance.total}`
+                      : "—",
+                    style: "border-blue-200 text-blue-700",
+                  },
+                  {
+                    type: "communication",
+                    value: `${performanceData?.metrics.communication.rate ?? 0}%`,
+                    label: "Comm.",
+                    sub: performanceData
+                      ? `${performanceData.metrics.communication.communicated}/${performanceData.metrics.communication.total}`
+                      : "—",
+                    style: "border-emerald-200 text-emerald-700",
+                  },
+                  {
+                    type: "discipline",
+                    value: `${performanceData?.metrics.discipline.rate ?? 0}%`,
+                    label: "Discipline",
+                    sub: performanceData
+                      ? `${performanceData.metrics.discipline.good}/${performanceData.metrics.discipline.total}`
+                      : "—",
+                    style: "border-violet-200 text-violet-700",
+                  },
+                  {
+                    type: "contribution",
+                    value: `${performanceData?.metrics.contribution.rate ?? 0}%`,
+                    label: "Contribution",
+                    sub: performanceData?.range_label ? "Period" : "—",
+                    style: "border-amber-200 text-amber-700",
+                  },
+                ] as const
+              ).map((metric) => (
+                <button
+                  key={metric.type}
+                  type="button"
+                  onClick={() => onOpenPerformance(metric.type)}
+                  className="grid place-items-center border-r border-slate-100 last:border-0"
+                >
+                  <span className={`grid size-11 place-items-center rounded-full border-[5px] text-[10px] font-extrabold ${metric.style}`}>
+                    {metric.value}
+                  </span>
+                  <b className="mt-1 text-[8px] text-slate-700">{metric.label}</b>
+                  <small className="text-[8px] text-slate-500">{metric.sub}</small>
+                </button>
+              ))}
+            </div>
+          </section>
+        ) : null}
+
+        {quickActions.length ? (
+          <section className="mt-3 rounded-2xl bg-white p-3 shadow-lg shadow-blue-950/10">
+            <div className="flex items-center justify-between">
+              <h2 className="text-[13px] font-bold">
+                <span className="mr-1 text-blue-600">✦</span>
+                Quick Actions
+              </h2>
+              <button
+                onClick={onMenu}
+                className="text-[10px] font-bold text-blue-700"
+              >
+                See More →
+              </button>
+            </div>
+            <div className="mt-3 grid grid-cols-3 gap-x-3 gap-y-4">
+              {quickActions.map((action) => (
+                <button
+                  key={action.label}
+                  onClick={action.click}
+                  className="grid place-items-center text-center"
+                >
+                  <span className="grid size-14 place-items-center rounded-2xl border border-slate-200 bg-white text-blue-900 shadow-sm">
+                    {action.icon}
+                  </span>
+                  <b className="mt-1.5 text-[10px] font-semibold text-slate-700">{action.label}</b>
+                </button>
+              ))}
+            </div>
+          </section>
+        ) : null}
+      </main>
+    </article>
+  );
+}
+
 function RollingNotification({ notices, onOpen }: { notices: Notice[]; onOpen: () => void }) {
   const [index, setIndex] = useState(0);
   const items = notices.slice(0, 5);
-  useEffect(() => { setIndex(0); }, [items.length]);
+  const activeIndex = items.length ? index % items.length : 0;
+
   useEffect(() => {
     if (items.length < 2) return;
     const timer = window.setInterval(() => setIndex((current) => (current + 1) % items.length), 5000);
     return () => window.clearInterval(timer);
   }, [items.length]);
-  const notice = items[index];
+
+  const notice = items[activeIndex];
   if (!notice) return null;
-  return <button onClick={onOpen} className="w-full rounded-[14px] border-l-[3px] border-amber-400 bg-white p-3 text-left shadow-lg shadow-blue-950/10"><span className="flex items-center gap-3"><span className="grid size-9 place-items-center rounded-xl bg-amber-100 text-amber-600"><Bell className="size-4" /></span><span className="min-w-0 flex-1"><small className="block text-[8px] font-bold tracking-[.75px] text-amber-600">NOTIFICATION</small><b className="block text-xs text-blue-950">{notice.title}</b><em className="mt-1 block truncate text-[9px] not-italic text-slate-500">{notice.message}</em></span><ChevronRight className="size-4 text-blue-800" /></span>{items.length > 1 ? <span className="mt-2 flex justify-end gap-1">{items.map((item, itemIndex) => <i key={item.id} className={`block h-1.5 rounded-full ${itemIndex === index ? "w-3 bg-amber-400" : "w-1.5 bg-slate-200"}`} />)}</span> : null}</button>;
+
+  return (
+    <button
+      onClick={onOpen}
+      className="w-full rounded-[14px] border-l-[3px] border-amber-400 bg-white p-3 text-left shadow-lg shadow-blue-950/10"
+    >
+      <span className="flex items-center gap-3">
+        <span className="grid size-9 place-items-center rounded-xl bg-amber-100 text-amber-600">
+          <Bell className="size-4" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <small className="block text-[8px] font-bold tracking-[.75px] text-amber-600">NOTIFICATION</small>
+          <b className="block text-xs text-blue-950">{notice.title}</b>
+          <em className="mt-1 block truncate text-[9px] not-italic text-slate-500">{notice.message}</em>
+        </span>
+        <ChevronRight className="size-4 text-blue-800" />
+      </span>
+      {items.length > 1 ? (
+        <span className="mt-2 flex justify-end gap-1">
+          {items.map((item, itemIndex) => (
+            <i
+              key={item.id}
+              className={`block h-1.5 rounded-full ${itemIndex === activeIndex ? "w-3 bg-amber-400" : "w-1.5 bg-slate-200"}`}
+            />
+          ))}
+        </span>
+      ) : null}
+    </button>
+  );
 }
-function MobileMenu({ user, onClose, onNavigate, onSignOut }: { user: MobileUser; onClose: () => void; onNavigate: (tab: Tab) => void; onSignOut: () => void }) {
-  const entries: Array<{ label: string; icon: React.ReactNode; tab: Tab }> = [
+
+function PushPermissionPrompt({ busy, onEnable, onClose }: { busy: boolean; onEnable: () => Promise<void>; onClose: () => void }) {
+  return (
+    <div className="fixed inset-0 z-[60] mx-auto grid max-w-md place-items-end bg-slate-950/45 p-4" role="dialog" aria-modal="true" aria-labelledby="push-prompt-title">
+      <section className="w-full rounded-3xl bg-white p-5 shadow-2xl">
+        <span className="grid size-12 place-items-center rounded-2xl bg-blue-100 text-blue-700"><Bell className="size-6" /></span>
+        <h2 id="push-prompt-title" className="mt-4 text-lg font-extrabold text-slate-900">Stay connected</h2>
+        <p className="mt-1.5 text-sm leading-6 text-slate-600">Enable notifications to receive chat messages, permission updates, and announcements even when the app is closed.</p>
+        <button type="button" disabled={busy} onClick={() => void onEnable()} className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 py-3 text-sm font-bold text-white disabled:opacity-60">
+          {busy ? <LoaderCircle className="size-4 animate-spin" /> : <Bell className="size-4" />} Enable notifications
+        </button>
+        <button type="button" disabled={busy} onClick={onClose} className="mt-2 w-full py-2 text-sm font-semibold text-slate-500 disabled:opacity-60">Not now</button>
+      </section>
+    </div>
+  );
+}
+
+function MobileMenu({
+  user,
+  features,
+  pendingPermissionsCount,
+  onClose,
+  onNavigate,
+  onSignOut,
+}: {
+  user: MobileUser;
+  features: ReturnType<typeof mobileVisibleFeatures>;
+  pendingPermissionsCount: number;
+  onClose: () => void;
+  onNavigate: (tab: Tab) => void;
+  onSignOut: () => void;
+}) {
+  const roleLabel = user.roles?.length ? user.roles.map((role) => role.label).join(", ") : "Member account";
+  const entries: Array<{ label: string; icon: React.ReactNode; tab: Tab; badge?: number }> = [
     { label: "Home", icon: <Home />, tab: "home" },
-    { label: "Bible", icon: <BookOpen />, tab: "bible" },
+    ...(features.performance ? [{ label: "My Performance", icon: <BarChart3 />, tab: "performance" as const }] : []),
+    ...(features.permission
+      ? [{
+          label: features.disciplineDpt ? "Permission Requests" : "Permission Request",
+          icon: <ClipboardList />,
+          tab: "permission" as const,
+          badge: features.disciplineDpt && pendingPermissionsCount > 0 ? pendingPermissionsCount : undefined,
+        }]
+      : []),
+    ...(features.disciplineDpt
+      ? [{ label: "Discipline", icon: <Gavel />, tab: "discipline" as const }]
+      : []),
+    ...(features.bible ? [{ label: "Bible", icon: <BookOpen />, tab: "bible" as const }] : []),
     { label: "Chats", icon: <MessageCircle />, tab: "community" },
-    { label: "Discover", icon: <Sparkles />, tab: "discover" },
-    { label: "Forms & commitments", icon: <ClipboardList />, tab: "discover" },
-    { label: "Permission request", icon: <ClipboardList />, tab: "permission" },
-    { label: "Notifications", icon: <Bell />, tab: "profile" },
+    ...(features.forms ? [{ label: "Forms & commitments", icon: <FileText />, tab: "forms" as const }] : []),
+    ...(features.playlists || features.musicDpt
+      ? [{ label: "Music & songs", icon: <Music />, tab: "music" as const }]
+      : []),
+    ...(features.contributions || features.financeDpt
+      ? [{
+          label: features.financeDpt ? "Finance overview" : "My contributions",
+          icon: <HandCoins />,
+          tab: "finance" as const,
+        }]
+      : []),
+    ...(features.announcements || features.announcementsManage
+      ? [{ label: "Announcements", icon: <Bell />, tab: "announcements" as const }]
+      : []),
     { label: "My profile", icon: <UserRound />, tab: "profile" },
   ];
-  return <div className="fixed inset-0 z-50 mx-auto max-w-md bg-slate-950/40" onClick={onClose}><aside className="h-full w-[82%] max-w-[330px] bg-white shadow-2xl" onClick={(event) => event.stopPropagation()}><div className="bg-gradient-to-br from-blue-950 to-blue-700 p-5 text-white"><div className="flex items-center justify-between"><p className="text-xs font-bold uppercase tracking-[.16em] text-blue-200">Reverence</p><button onClick={onClose} aria-label="Close menu"><X className="size-5" /></button></div><div className="mt-5 flex items-center gap-3"><span className="grid size-11 place-items-center rounded-full bg-amber-200 text-sm font-bold text-amber-900">{user.name.slice(0, 2).toUpperCase()}</span><div><b>{user.name}</b><p className="mt-0.5 text-xs text-blue-100">Member account</p></div></div></div><nav className="p-3">{entries.map((entry) => <button key={entry.label} onClick={() => onNavigate(entry.tab)} className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-semibold text-slate-700 hover:bg-blue-50"><span className="text-blue-700">{entry.icon}</span>{entry.label}<ChevronRight className="ml-auto size-4 text-slate-300" /></button>)}<div className="my-2 border-t border-slate-100" /><button onClick={onSignOut} className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-semibold text-rose-700 hover:bg-rose-50"><LogOut className="size-5" />Sign out</button></nav></aside></div>;
+
+  return (
+    <div className="fixed inset-0 z-50 mx-auto max-w-md bg-slate-950/40" onClick={onClose}>
+      <aside className="h-full w-[82%] max-w-[330px] overflow-y-auto bg-white shadow-2xl" onClick={(event) => event.stopPropagation()}>
+        <div className="bg-gradient-to-br from-blue-950 to-blue-700 p-5 text-white">
+          <div className="flex items-center justify-between">
+            <p className="text-xs font-bold uppercase tracking-[.16em] text-blue-200">Reverence</p>
+            <button onClick={onClose} aria-label="Close menu">
+              <X className="size-5" />
+            </button>
+          </div>
+          <div className="mt-5 flex items-center gap-3">
+            <span className="grid size-11 shrink-0 place-items-center rounded-full bg-amber-200 text-sm font-bold text-amber-900">
+              {user.name.slice(0, 2).toUpperCase()}
+            </span>
+            <div className="min-w-0">
+              <b className="block truncate">{user.name}</b>
+              <p className="mt-0.5 truncate text-xs text-blue-100">{roleLabel}</p>
+            </div>
+          </div>
+        </div>
+        <nav className="p-3">
+          {entries.map((entry) => (
+            <button
+              key={entry.label}
+              onClick={() => onNavigate(entry.tab)}
+              className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-semibold text-slate-700 hover:bg-blue-50"
+            >
+              <span className="text-blue-700">{entry.icon}</span>
+              <span className="flex-1">{entry.label}</span>
+              {entry.badge ? (
+                <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">
+                  {entry.badge}
+                </span>
+              ) : null}
+              <ChevronRight className="size-4 text-slate-300" />
+            </button>
+          ))}
+          <div className="my-2 border-t border-slate-100" />
+          <button
+            onClick={onSignOut}
+            className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-semibold text-rose-700 hover:bg-rose-50"
+          >
+            <LogOut className="size-5" />
+            Sign out
+          </button>
+        </nav>
+      </aside>
+    </div>
+  );
 }
-function CommunityView({ userId, posts, text, busy, onText, onSubmit }: { userId: number; posts: Post[]; text: string; busy: boolean; onText: (value: string) => void; onSubmit: (event: React.FormEvent<HTMLFormElement>) => void }) { return <div className="pb-20"><p className="mb-5 text-[11px] text-slate-500">Messages are shared with the Reverence family.</p><div className="grid gap-3">{[...posts].reverse().map((post) => { const mine = post.author_id === userId; return <article key={post.id} className={`flex gap-2 ${mine ? "flex-row-reverse" : ""}`}><span className={`grid size-8 shrink-0 place-items-center rounded-full text-[10px] font-bold ${mine ? "bg-blue-100 text-blue-800" : "bg-amber-100 text-amber-800"}`}>{post.author.slice(0, 2).toUpperCase()}</span><div className={`max-w-[78%] ${mine ? "items-end" : "items-start"}`}><p className={`mb-1 text-[10px] font-semibold ${mine ? "text-right text-blue-700" : "text-slate-600"}`}>{mine ? "You" : post.author}</p><div className={`rounded-2xl px-3 py-2.5 text-[12px] leading-5 shadow-sm ${mine ? "rounded-tr-sm bg-blue-600 text-white" : "rounded-tl-sm bg-slate-100 text-slate-700"}`}><p className="whitespace-pre-wrap">{post.body}</p></div><time className="mt-1 block text-[9px] text-slate-400">{new Intl.DateTimeFormat("en", { hour: "2-digit", minute: "2-digit" }).format(new Date(post.created_at))}</time></div></article>; })}{!posts.length ? <p className="text-center text-sm text-slate-500">No messages yet. Start the conversation.</p> : null}</div><form onSubmit={onSubmit} className="fixed inset-x-0 bottom-[76px] z-10 mx-auto flex max-w-md gap-2 border-t border-slate-100 bg-white px-4 py-3"><input value={text} onChange={(event) => onText(event.target.value)} maxLength={4000} placeholder="Write a message…" className="min-w-0 flex-1 rounded-full bg-slate-100 px-4 py-2.5 text-sm outline-none focus:ring-2 focus:ring-blue-200" /><button disabled={busy} className="grid size-10 place-items-center rounded-full bg-blue-600 text-white disabled:opacity-50" aria-label="Send message"><Send className="size-4" /></button></form></div>; }
-function PermissionView({ allowed, items, busy, onSubmit }: { allowed: boolean; items: PermissionRequest[]; busy: boolean; onSubmit: (data: { type: string; start_date: string; end_date: string; reason: string }) => void }) { const [type, setType] = useState("General"); const [startDate, setStartDate] = useState(""); const [endDate, setEndDate] = useState(""); const [reason, setReason] = useState(""); function submit(event: React.FormEvent<HTMLFormElement>) { event.preventDefault(); onSubmit({ type, start_date: startDate, end_date: endDate, reason }); setReason(""); } if (!allowed) return <p className="rounded-xl bg-amber-50 p-4 text-sm text-amber-800">Permission requests are unavailable for this account.</p>; return <div><form onSubmit={submit} className="grid gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-4"><label className="grid gap-1 text-xs font-semibold">Type<select value={type} onChange={(event) => setType(event.target.value)} className="rounded-xl border border-slate-200 bg-white p-3 text-sm"><option>General</option><option>Medical</option><option>Family</option><option>Work</option></select></label><div className="grid grid-cols-2 gap-3"><label className="grid gap-1 text-xs font-semibold">From<input required type="date" value={startDate} onChange={(event) => setStartDate(event.target.value)} className="rounded-xl border border-slate-200 bg-white p-3 text-sm" /></label><label className="grid gap-1 text-xs font-semibold">To<input required type="date" value={endDate} onChange={(event) => setEndDate(event.target.value)} className="rounded-xl border border-slate-200 bg-white p-3 text-sm" /></label></div><label className="grid gap-1 text-xs font-semibold">Reason<textarea required minLength={3} value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Explain your request" className="min-h-24 rounded-xl border border-slate-200 bg-white p-3 text-sm" /></label><button disabled={busy} className="rounded-xl bg-blue-600 py-3 text-sm font-bold text-white disabled:opacity-60">{busy ? "Submitting…" : "Submit request"}</button></form><section className="mt-6"><h2 className="text-base font-bold">Your requests</h2><div className="mt-3 grid gap-2">{items.map((item) => <article key={item.id} className="rounded-xl border border-slate-200 p-3"><div className="flex justify-between gap-3"><b className="text-sm">{item.type}</b><span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${item.status === "approved" ? "bg-emerald-100 text-emerald-700" : item.status === "rejected" ? "bg-rose-100 text-rose-700" : "bg-amber-100 text-amber-700"}`}>{item.status}</span></div><p className="mt-1 text-xs text-slate-500">{item.start_date} to {item.end_date}</p><p className="mt-2 text-sm text-slate-700">{item.reason}</p>{item.rejection_reason ? <p className="mt-2 text-xs text-rose-700">{item.rejection_reason}</p> : null}</article>)}{!items.length ? <p className="text-sm text-slate-500">No permission requests yet.</p> : null}</div></section></div>; }
-function BibleView() { return <div><div className="mt-4 flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-3 text-xs text-slate-400"><Search className="size-4" />Search a verse or passage</div><div className="mt-5 rounded-[20px] bg-gradient-to-br from-[#143d8e] to-[#2964bd] p-5 text-white shadow-lg"><p className="text-[10px] text-blue-100">VERSE OF THE DAY</p><blockquote className="mt-3 font-serif text-[17px] leading-6">“The Lord is my strength and my shield; my heart trusts in him.”</blockquote><small className="mt-3 block font-bold text-amber-200">Psalm 28:7 NIV</small></div><section className="mt-6"><h2 className="text-base font-bold">Continue reading</h2><div className="mt-3 flex items-center gap-3 rounded-2xl border border-slate-200 p-3"><div className="rounded-lg bg-blue-50 px-2 py-1 text-center text-[9px] font-bold text-blue-700">JOHN<b className="block text-lg leading-4">15</b></div><div><b className="text-xs">Abide in me</b><p className="text-[10px] text-slate-500">Continue from verse 9</p></div><button className="ml-auto text-xs font-bold text-blue-700">Read</button></div></section><section className="mt-6"><h2 className="text-base font-bold">Browse books</h2><div className="mt-3 grid grid-cols-4 gap-2">{["John","Psalms","Romans","Genesis"].map((book, index) => <button key={book} className={`rounded-xl border p-3 text-[11px] font-bold ${index === 0 ? "border-blue-700 bg-blue-700 text-white" : "border-slate-200 text-blue-700"}`}>{book}</button>)}</div></section></div>; }
-function DiscoverView({ forms }: { forms: Form[] }) { return <div><div className="mt-4 rounded-[18px] bg-gradient-to-br from-[#513b99] to-[#ab65ab] p-[18px] text-white"><p className="text-[10px] text-purple-100">NEW TO REVERENCE?</p><h2 className="mt-2 text-xl font-bold">There is a place for you here.</h2><button className="mt-4 rounded-lg bg-white px-3 py-2 text-[11px] font-bold text-purple-800">Plan your visit</button></div><section className="mt-6"><h2 className="text-base font-bold">Explore</h2><div className="mt-3 grid grid-cols-2 gap-3">{[{ icon:<Users />, title:"Groups", copy:"Find your people" },{ icon:<HandHeart />, title:"Forms", copy:"Submit a response" },{ icon:<Music />, title:"Music", copy:"Worship playlists" },{ icon:<Heart />, title:"Giving", copy:"Give with purpose" }].map((item) => <button key={item.title} className="min-h-[122px] rounded-2xl border border-slate-200 bg-white p-3 text-left"><span className="text-blue-700">{item.icon}</span><b className="mt-5 block text-[13px]">{item.title}</b><small className="mt-1 block text-[10px] text-slate-500">{item.copy}</small></button>)}</div></section><section className="mt-6"><h2 className="text-base font-bold">Active forms</h2><div className="mt-3 grid gap-2">{forms.slice(0, 3).map((form) => <article key={form.id} className="rounded-xl border border-slate-200 p-3"><b className="text-xs">{form.title}</b><p className={`mt-1 text-[10px] font-semibold ${form.submitted_at ? "text-emerald-600" : "text-amber-600"}`}>{form.submitted_at ? "Submitted" : "Awaiting your response"}</p></article>)}{!forms.length ? <p className="text-xs text-slate-500">No active forms right now.</p> : null}</div></section></div>; }
-function ProfileView({ user, notices, pushStatus, pushBusy, onEnablePush, onInstall, onSignOut }: { user: MobileUser; notices: Notice[]; pushStatus: "idle" | "enabled" | "unsupported" | "unavailable"; pushBusy: boolean; onEnablePush: () => void; onInstall: () => void; onSignOut: () => void }) { return <div className="grid gap-5"><section className="rounded-3xl bg-slate-950 p-6 text-white"><div className="grid size-12 place-items-center rounded-full bg-blue-600 text-lg font-bold">{user.name.slice(0, 1).toUpperCase()}</div><h2 className="mt-4 text-xl font-bold">{user.name}</h2><p className="mt-1 text-sm text-slate-300">{user.email}</p><p className="mt-3 text-xs text-blue-200">You stay signed in on this device until you sign out or your account session is revoked.</p></section><section className="rounded-2xl border border-blue-100 bg-blue-50 p-4"><h2 className="font-bold text-blue-950">Phone notifications</h2><p className="mt-1 text-sm leading-5 text-slate-600">{pushStatus === "enabled" ? "Enabled for this device." : pushStatus === "unsupported" ? "This browser cannot receive app notifications." : pushStatus === "unavailable" ? "The server is waiting for notification keys." : "Receive account-specific alerts even when the app is closed."}</p>{pushStatus !== "enabled" && pushStatus !== "unsupported" ? <button onClick={onEnablePush} disabled={pushBusy} className="mt-3 inline-flex items-center gap-2 rounded-xl bg-blue-600 px-3 py-2 text-sm font-bold text-white disabled:opacity-60">{pushBusy ? <LoaderCircle className="size-4 animate-spin" /> : <Bell className="size-4" />}Enable notifications</button> : null}</section><section><h2 className="font-bold">Notifications</h2><div className="mt-3 grid gap-2">{notices.map((notice) => <div key={notice.id} className={`rounded-xl p-3 text-sm ${notice.read ? "bg-slate-50" : "bg-blue-50"}`}><strong>{notice.title}</strong><p className="mt-1 text-slate-600">{notice.message}</p></div>)}{!notices.length ? <p className="text-sm text-slate-500">No notifications yet.</p> : null}</div></section><button onClick={onInstall} className="flex items-center justify-center gap-2 rounded-xl border border-blue-200 px-4 py-3 font-semibold text-blue-700"><Download className="size-4" />Install or add to Home Screen</button><button onClick={onSignOut} className="flex items-center justify-center gap-2 rounded-xl border border-rose-200 px-4 py-3 font-semibold text-rose-700"><LogOut className="size-4" />Sign out on this device</button></div>; }
+
+function CommunityView({
+  userId,
+  posts,
+  text,
+  busy,
+  onText,
+  onSubmit,
+}: {
+  userId: number;
+  posts: Post[];
+  text: string;
+  busy: boolean;
+  onText: (value: string) => void;
+  onSubmit: (event: React.FormEvent<HTMLFormElement>) => void;
+}) {
+  return (
+    <div className="pb-20">
+      <p className="mb-5 text-[11px] text-slate-500">Messages are shared with the Reverence family.</p>
+      <div className="grid gap-3">
+        {[...posts].reverse().map((post) => {
+          const mine = post.author_id === userId;
+          return (
+            <article key={post.id} className={`flex gap-2 ${mine ? "flex-row-reverse" : ""}`}>
+              <span
+                className={`grid size-8 shrink-0 place-items-center rounded-full text-[10px] font-bold ${
+                  mine ? "bg-blue-100 text-blue-800" : "bg-amber-100 text-amber-800"
+                }`}
+              >
+                {post.author.slice(0, 2).toUpperCase()}
+              </span>
+              <div className={`max-w-[78%] ${mine ? "items-end" : "items-start"}`}>
+                <p className={`mb-1 text-[10px] font-semibold ${mine ? "text-right text-blue-700" : "text-slate-600"}`}>
+                  {mine ? "You" : post.author}
+                </p>
+                <div
+                  className={`rounded-2xl px-3 py-2.5 text-[12px] leading-5 shadow-sm ${
+                    mine ? "rounded-tr-sm bg-blue-600 text-white" : "rounded-tl-sm bg-slate-100 text-slate-700"
+                  }`}
+                >
+                  <p className="whitespace-pre-wrap">{post.body}</p>
+                </div>
+                <time className="mt-1 block text-[9px] text-slate-400">
+                  {new Intl.DateTimeFormat("en", { hour: "2-digit", minute: "2-digit" }).format(
+                    new Date(post.created_at),
+                  )}
+                </time>
+              </div>
+            </article>
+          );
+        })}
+        {!posts.length ? <p className="text-center text-sm text-slate-500">No messages yet. Start the conversation.</p> : null}
+      </div>
+      <form
+        onSubmit={onSubmit}
+        className="fixed inset-x-0 bottom-[76px] z-10 mx-auto flex max-w-md gap-2 border-t border-slate-100 bg-white px-4 py-3"
+      >
+        <input
+          value={text}
+          onChange={(event) => onText(event.target.value)}
+          maxLength={4000}
+          placeholder="Write a message…"
+          className="min-w-0 flex-1 rounded-full bg-slate-100 px-4 py-2.5 text-sm outline-none focus:ring-2 focus:ring-blue-200"
+        />
+        <button
+          disabled={busy}
+          className="grid size-10 place-items-center rounded-full bg-blue-600 text-white disabled:opacity-50"
+          aria-label="Send message"
+        >
+          <Send className="size-4" />
+        </button>
+      </form>
+    </div>
+  );
+}
+
+function BibleView() {
+  return (
+    <div>
+      <div className="mt-4 flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-3 text-xs text-slate-400">
+        <Search className="size-4" />
+        Search a verse or passage
+      </div>
+      <div className="mt-5 rounded-[20px] bg-gradient-to-br from-[#143d8e] to-[#2964bd] p-5 text-white shadow-lg">
+        <p className="text-[10px] text-blue-100">VERSE OF THE DAY</p>
+        <blockquote className="mt-3 font-serif text-[17px] leading-6">
+          “The Lord is my strength and my shield; my heart trusts in him.”
+        </blockquote>
+        <small className="mt-3 block font-bold text-amber-200">Psalm 28:7 NIV</small>
+      </div>
+      <section className="mt-6">
+        <h2 className="text-base font-bold">Continue reading</h2>
+        <div className="mt-3 flex items-center gap-3 rounded-2xl border border-slate-200 p-3">
+          <div className="rounded-lg bg-blue-50 px-2 py-1 text-center text-[9px] font-bold text-blue-700">
+            JOHN<b className="block text-lg leading-4">15</b>
+          </div>
+          <div>
+            <b className="text-xs">Abide in me</b>
+            <p className="text-[10px] text-slate-500">Continue from verse 9</p>
+          </div>
+          <a href="/admin/bible" className="ml-auto text-xs font-bold text-blue-700">
+            Read
+          </a>
+        </div>
+      </section>
+      <section className="mt-6">
+        <h2 className="text-base font-bold">Browse books</h2>
+        <div className="mt-3 grid grid-cols-4 gap-2">
+          {["John", "Psalms", "Romans", "Genesis"].map((book, index) => (
+            <button
+              key={book}
+              className={`rounded-xl border p-3 text-[11px] font-bold ${
+                index === 0 ? "border-blue-700 bg-blue-700 text-white" : "border-slate-200 text-blue-700"
+              }`}
+            >
+              {book}
+            </button>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function ProfileView({
+  user,
+  notices,
+  pushStatus,
+  pushBusy,
+  onEnablePush,
+  onInstall,
+  onSignOut,
+}: {
+  user: MobileUser;
+  notices: Notice[];
+  pushStatus: "idle" | "enabled" | "unsupported" | "unavailable";
+  pushBusy: boolean;
+  onEnablePush: () => void;
+  onInstall: () => void;
+  onSignOut: () => void;
+}) {
+  return (
+    <div className="grid gap-5">
+      <section className="rounded-3xl bg-slate-950 p-6 text-white">
+        <div className="grid size-12 place-items-center rounded-full bg-blue-600 text-lg font-bold">
+          {user.name.slice(0, 1).toUpperCase()}
+        </div>
+        <h2 className="mt-4 text-xl font-bold">{user.name}</h2>
+        <p className="mt-1 text-sm text-slate-300">{user.email}</p>
+        {user.roles?.length ? (
+          <div className="mt-3 flex flex-wrap gap-1.5">
+            {user.roles.map((role) => (
+              <span key={role.name} className="rounded-full bg-blue-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-blue-200">
+                {role.label}
+              </span>
+            ))}
+          </div>
+        ) : null}
+        <p className="mt-3 text-xs text-blue-200">
+          You stay signed in on this device until you sign out or your account session is revoked.
+        </p>
+      </section>
+
+      <section className="rounded-2xl border border-blue-100 bg-blue-50 p-4">
+        <h2 className="font-bold text-blue-950">Phone notifications</h2>
+        <p className="mt-1 text-sm leading-5 text-slate-600">
+          {pushStatus === "enabled"
+            ? "Enabled for this device."
+            : pushStatus === "unsupported"
+              ? "This browser cannot receive app notifications."
+              : pushStatus === "unavailable"
+                ? "The server is waiting for notification keys."
+                : "Receive account-specific alerts even when the app is closed."}
+        </p>
+        {pushStatus !== "enabled" && pushStatus !== "unsupported" ? (
+          <button
+            onClick={onEnablePush}
+            disabled={pushBusy}
+            className="mt-3 inline-flex items-center gap-2 rounded-xl bg-blue-600 px-3 py-2 text-sm font-bold text-white disabled:opacity-60"
+          >
+            {pushBusy ? <LoaderCircle className="size-4 animate-spin" /> : <Bell className="size-4" />}
+            Enable notifications
+          </button>
+        ) : null}
+      </section>
+
+      <section>
+        <h2 className="font-bold">Notifications</h2>
+        <div className="mt-3 grid gap-2">
+          {notices.map((notice) => (
+            <div key={notice.id} className={`rounded-xl p-3 text-sm ${notice.read ? "bg-slate-50" : "bg-blue-50"}`}>
+              <strong>{notice.title}</strong>
+              <p className="mt-1 text-slate-600">{notice.message}</p>
+            </div>
+          ))}
+          {!notices.length ? <p className="text-sm text-slate-500">No notifications yet.</p> : null}
+        </div>
+      </section>
+
+      <button
+        onClick={onInstall}
+        className="flex items-center justify-center gap-2 rounded-xl border border-blue-200 px-4 py-3 font-semibold text-blue-700"
+      >
+        <Download className="size-4" />
+        Install or add to Home Screen
+      </button>
+
+      <button
+        onClick={onSignOut}
+        className="flex items-center justify-center gap-2 rounded-xl border border-rose-200 px-4 py-3 font-semibold text-rose-700"
+      >
+        <LogOut className="size-4" />
+        Sign out on this device
+      </button>
+    </div>
+  );
+}

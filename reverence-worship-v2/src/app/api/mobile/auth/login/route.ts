@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createMobileAccessToken } from "@/lib/auth";
 import { isTransientDatabaseError, withDatabaseRetry } from "@/lib/database-retry";
-import { mobileUserResponse } from "@/lib/mobile-auth";
+import { getMobileUserPermissions, mobileUserResponse } from "@/lib/mobile-auth";
 import { prisma } from "@/lib/prisma";
 
 const loginSchema = z.object({
@@ -39,7 +39,7 @@ export async function POST(request: Request) {
         mustChangePassword: true,
         sessionVersion: true,
         membershipType: true,
-        roles: { select: { role: { select: { name: true, displayName: true } } } },
+        roles: { select: { roleId: true, role: { select: { name: true, displayName: true } } } },
       },
     }));
 
@@ -56,10 +56,12 @@ export async function POST(request: Request) {
       );
     }
 
+    const access = await getMobileUserPermissions(user.id, user.roles);
+
     return NextResponse.json(
       {
         access_token: createMobileAccessToken(user.id, user.sessionVersion),
-        user: mobileUserResponse(user),
+        user: mobileUserResponse(user, access),
       },
       { headers: { "Cache-Control": "no-store" } },
     );

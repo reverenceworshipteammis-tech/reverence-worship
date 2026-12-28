@@ -249,7 +249,7 @@ export default async function MemberSubmissionResultPage({
                         ) : null}
                       </div>
                       {question.description ? (
-                        <p className="mt-1 whitespace-pre-line text-sm text-slate-500">{question.description}</p>
+                        <p className="mt-1 text-sm text-slate-500"><IntercessionRichText value={question.description} /></p>
                       ) : null}
                       <IntercessionQuestionImages images={question.images} className="mt-4" />
                       <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3">

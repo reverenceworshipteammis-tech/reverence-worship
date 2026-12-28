@@ -1,6 +1,6 @@
 import "server-only";
 
-import { verifyMobileAccessToken } from "@/lib/auth";
+import { isUserParent, verifyMobileAccessToken } from "@/lib/auth";
 import { withDatabaseRetry } from "@/lib/database-retry";
 import { prisma } from "@/lib/prisma";
 
@@ -16,6 +16,34 @@ export function mobileSession(request: Request) {
   if (!token) return null;
 
   return verifyMobileAccessToken(token);
+}
+
+export async function getMobileUserPermissions(
+  userId: number,
+  roles: Array<{ roleId: number; role: { name: string } }>,
+) {
+  const isSuperAdmin = roles.some(({ role }) => role.name === "super-admin");
+  const isParent = await isUserParent(userId);
+
+  if (isSuperAdmin) {
+    return { permissions: ["*"] as string[], isParent };
+  }
+
+  const roleIds = roles.map(({ roleId }) => roleId);
+  const rows = roleIds.length
+    ? await withDatabaseRetry(() => prisma.rolePageFeature.findMany({
+        where: { roleId: { in: roleIds } },
+        select: {
+          page: { select: { name: true } },
+          feature: { select: { name: true } },
+        },
+      }))
+    : [];
+
+  const permissionSet = new Set(rows.map((row) => `${row.page.name}.${row.feature.name}`));
+  if (isParent) permissionSet.add("parent.view");
+
+  return { permissions: Array.from(permissionSet), isParent };
 }
 
 export async function getMobileUser(request: Request) {
@@ -35,6 +63,7 @@ export async function getMobileUser(request: Request) {
       membershipType: true,
       roles: {
         select: {
+          roleId: true,
           role: { select: { name: true, displayName: true } },
         },
       },
@@ -42,12 +71,17 @@ export async function getMobileUser(request: Request) {
   }));
 }
 
-export function mobileUserResponse(user: NonNullable<Awaited<ReturnType<typeof getMobileUser>>>) {
+export function mobileUserResponse(
+  user: NonNullable<Awaited<ReturnType<typeof getMobileUser>>>,
+  access: { permissions: string[]; isParent: boolean } = { permissions: [], isParent: false },
+) {
   return {
     id: user.id,
     name: user.name,
     email: user.email,
     membership_type: user.membershipType,
     roles: user.roles.map(({ role }) => ({ name: role.name, label: role.displayName })),
+    permissions: access.permissions,
+    is_parent: access.isParent,
   };
 }
