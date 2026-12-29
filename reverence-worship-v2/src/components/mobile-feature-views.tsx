@@ -1,10 +1,11 @@
 "use client";
 
 import { MobileContributions } from "./mobile-contributions";
+import { MobileMusicRow } from "./mobile-music-row";
 import { MobilePlaylists } from "./mobile-playlists";
 import { MobileSearch } from "./mobile-search";
-import { useEffect, useState } from "react";
-import { BarChart3, Bell, CheckCircle2, ChevronRight, ClipboardList, ExternalLink, FileText, Gavel, HandCoins, ListMusic, LoaderCircle, Mail, Music, Pencil, Plus, Receipt, ShieldCheck, Trash2, XCircle } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { BarChart3, Bell, CheckCircle2, ChevronLeft, ChevronRight, ClipboardList, ExternalLink, FileText, Gavel, HandCoins, ListMusic, LoaderCircle, Mail, Music, Pencil, Plus, Receipt, ShieldCheck, Trash2, X, XCircle } from "lucide-react";
 import type { mobileVisibleFeatures } from "@/lib/mobile-access";
 
 export type AdminDashboardSummary = {
@@ -36,6 +37,7 @@ export type SongItem = {
   artist: string | null;
   tempo: number | null;
   youtube_url: string | null;
+  lyrics?: string | null;
   archived?: boolean;
 };
 
@@ -92,7 +94,6 @@ export function MobileWorkspaceView({
 }) {
   const webModules = [
     { show: features.contributions, label: "My contributions", href: "/admin/contributions", copy: "Full contribution history and giving tools." },
-    { show: features.forms, label: "Forms and results", href: "/admin/forms", copy: "Access your forms in the web portal." },
     { show: true, label: "Community", href: "/admin/community", copy: "Open the full conversation and chat tools." },
     { show: features.family, label: "My family", href: "/admin/family", copy: "Family members and shared activities." },
     { show: features.disciplineDpt, label: "Discipline tools", href: "/admin/discipline", copy: "Full attendance and discipline administration." },
@@ -102,7 +103,6 @@ export function MobileWorkspaceView({
     { show: features.usersDpt, label: "User Management", href: "/admin/users", copy: "Approve, edit roles, and manage member accounts." },
     { show: features.probationDpt, label: "Probation Monitoring", href: "/admin/probation", copy: "Track probation milestones and approvals." },
     { show: features.socialDpt, label: "Social Fellowship DPT", href: "/admin/social-fellowship", copy: "Families, members, and fellowship tasks." },
-    { show: features.intercessionDpt, label: "Intercession DPT", href: "/admin/intercession", copy: "Build forms, review submissions, and reports." },
     { show: features.actionPlans, label: "Action Plans", href: "/admin/action-plans", copy: "Department action plans and task progress." },
     { show: features.permissionsManager, label: "Permission Manager", href: "/admin/permissions", copy: "Configure roles and page/feature permissions." },
     { show: features.settings, label: "System Settings", href: "/admin/settings", copy: "Notifications, periods, and app settings." },
@@ -115,14 +115,15 @@ export function MobileWorkspaceView({
     { show: features.announcementsManage || features.announcements, tab: "announcements" as const, title: "Announcements", copy: features.announcementsManage ? "View and publish announcements." : "Read team announcements.", icon: <Bell className="size-5" /> },
     { show: features.musicDpt || features.playlists, tab: "music" as const, title: "Music", copy: features.manageSongs ? "Browse songs and add new ones." : "View worship songs and playlists.", icon: <Music className="size-5" /> },
     { show: features.financeDpt || features.contributions, tab: "finance" as const, title: features.financeDpt ? "Finance Overview" : "My Contributions", copy: features.financeDpt ? "Recent payments and active events." : "Track your annual commitments and payments.", icon: <HandCoins className="size-5" /> },
-    { show: features.intercessionDpt || features.forms, tab: "forms" as const, title: features.intercessionDpt ? "Intercession & Spiritual Action Plans" : "Forms", copy: features.intercessionDpt ? "Build forms, review submissions, and manage spiritual action plans." : "View active forms and submission status.", icon: <FileText className="size-5" /> },
+    { show: features.forms, tab: "forms" as const, title: "Forms", copy: "View active forms and submission status.", icon: <FileText className="size-5" /> },
   ].filter((item) => item.show);
+  const summaryCards = summary?.cards.filter((card) => card.key !== "intercession" || features.forms) ?? [];
 
   return (
     <div className="space-y-5">
-      {summary?.cards.length ? (
+      {summaryCards.length ? (
         <section className="grid grid-cols-2 gap-2.5">
-          {summary.cards.map((card) => (
+          {summaryCards.map((card) => (
             <button
               key={card.key}
               type="button"
@@ -132,10 +133,7 @@ export function MobileWorkspaceView({
                 else if (card.key === "announcements") onOpenTab("announcements");
                 else if (card.key === "music") onOpenTab("music");
                 else if (card.key === "finance") onOpenTab("finance");
-                else if (card.key === "intercession") {
-                  if (features.forms) onOpenTab("forms");
-                  else window.location.assign("/admin/intercession");
-                }
+                else if (card.key === "intercession" && features.forms) onOpenTab("forms");
               }}
               className="rounded-2xl border border-slate-200 bg-white p-3.5 text-left shadow-sm transition hover:border-blue-300"
             >
@@ -352,25 +350,43 @@ export function MobileAnnouncementsView({
 export function MobileMusicView({
   request,
   canManageSongs,
+  canManagePlaylists,
+  canDeletePlaylists,
+  musicEndpoint,
   songs, query, onSearch, state, onMore,
   busy,
   onCreateSong,
 }: {
   request: React.ComponentProps<typeof MobilePlaylists>["request"];
   canManageSongs: boolean;
+  canManagePlaylists: boolean;
+  canDeletePlaylists: boolean;
+  musicEndpoint: string;
   songs: SongItem[];
   query: string;
   onSearch: (value: string) => void;
   state: "loading" | "ready" | "failed";
   onMore?: () => void;
   busy: boolean;
-  onCreateSong: (data: { title: string; artist?: string; tempo?: number | null }) => Promise<boolean>;
+  onCreateSong: (data: { title: string; artist?: string; tempo?: number | null }) => Promise<SongItem | null>;
 }) {
   const [title, setTitle] = useState("");
   const [section, setSection] = useState<"Playlists" | "Songs">("Playlists");
   const [artist, setArtist] = useState("");
   const [tempo, setTempo] = useState("");
   const [open, setOpen] = useState(false);
+  const [selectedSong, setSelectedSong] = useState<SongItem | null>(null);
+  const selectedSongRequestId = useRef(0);
+  const [songPage, setSongPage] = useState(1);
+  const [songPageSize, setSongPageSize] = useState(5);
+  const songPageCount = Math.max(1, Math.ceil(songs.length / songPageSize));
+  const currentSongPage = Math.min(songPage, songPageCount);
+  const visibleSongs = songs.slice((currentSongPage - 1) * songPageSize, currentSongPage * songPageSize);
+
+  function changeSongSearch(value: string) {
+    setSongPage(1);
+    onSearch(value);
+  }
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -388,6 +404,23 @@ export function MobileMusicView({
     }
   }
 
+  async function openSong(song: SongItem) {
+    const requestId = ++selectedSongRequestId.current;
+    setSelectedSong(song);
+    try {
+      const separator = musicEndpoint.includes("?") ? "&" : "?";
+      const data = await request(`${musicEndpoint}${separator}id=${song.id}`, {}) as { item?: SongItem };
+      if (requestId === selectedSongRequestId.current && data.item) setSelectedSong(data.item);
+    } catch {
+      // The already loaded song remains visible if the detail request fails.
+    }
+  }
+
+  function closeLyrics() {
+    selectedSongRequestId.current += 1;
+    setSelectedSong(null);
+  }
+
   return (
     <div className="space-y-4">
       <div role="group" aria-label="Music library" className="flex rounded-2xl border border-slate-200 bg-white px-2 shadow-sm">
@@ -399,20 +432,40 @@ export function MobileMusicView({
           </button>
         ))}
       </div>
-      <div hidden={section !== "Playlists"}><MobilePlaylists request={request} /></div>
-      {section === "Songs" ? <>
-      {canManageSongs ? (
-        <div>
-          <button
-            type="button"
-            onClick={() => setOpen((prev) => !prev)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3 py-2 text-xs font-bold text-white"
-          >
-            <Plus className="size-3.5" />
-            {open ? "Close form" : "Add song"}
-          </button>
-          {open ? (
-            <form onSubmit={submit} className="mt-3 grid gap-3 rounded-2xl border border-blue-100 bg-slate-50 p-4">
+      <div hidden={section !== "Playlists"}>
+        <MobilePlaylists
+          request={request}
+          onSongsCreated={() => onSearch(query)}
+          canManagePlaylists={canManagePlaylists}
+          canDeletePlaylists={canDeletePlaylists}
+          onSongSelect={(song) => void openSong({
+            id: song.id,
+            title: song.title,
+            artist: song.artist,
+            tempo: null,
+            youtube_url: song.youtubeLink ?? null,
+            lyrics: song.lyrics,
+          })}
+        />
+      </div>
+      {section === "Songs" ? (
+        <div className="space-y-3">
+          <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-2">
+            <MobileSearch label="Search titles or lyrics" value={query} onChange={changeSongSearch} />
+            {canManageSongs ? (
+              <button
+                type="button"
+                aria-expanded={open}
+                aria-label={open ? "Close song form" : "Add song"}
+                onClick={() => setOpen((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 rounded-2xl bg-blue-600 px-3 text-sm font-semibold text-white shadow-sm hover:bg-blue-700 active:bg-blue-800 sm:px-4"
+              >
+                {open ? <><X aria-hidden className="size-4" />Close</> : <><Plus aria-hidden className="size-4" />Add song</>}
+              </button>
+            ) : null}
+          </div>
+          {canManageSongs && open ? (
+            <form onSubmit={submit} className="grid gap-3 rounded-2xl border border-blue-100 bg-slate-50 p-4">
               <label className="grid gap-1 text-xs font-semibold">
                 Song title
                 <input required value={title} onChange={(event) => setTitle(event.target.value)} className="rounded-xl border border-slate-200 bg-white p-2.5 text-sm" />
@@ -432,46 +485,109 @@ export function MobileMusicView({
               </button>
             </form>
           ) : null}
+          {visibleSongs.length ? (
+            <ul className="divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+              {visibleSongs.map((song) => (
+                <MobileMusicRow key={song.id} id={song.id} title={song.title} icon={Music} onOpen={() => void openSong(song)}>
+                  {song.tempo || song.archived ? (
+                    <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
+                      {song.tempo ? <span className="rounded-md bg-blue-50 px-1.5 py-0.5 font-medium text-blue-700">{song.tempo} BPM</span> : null}
+                      {song.archived ? <span className="rounded-md bg-amber-50 px-1.5 py-0.5 text-amber-800">Archived</span> : null}
+                    </span>
+                  ) : null}
+                </MobileMusicRow>
+              ))}
+            </ul>
+          ) : null}
+          {state === "loading" ? <p role="status" className="text-center text-sm text-slate-600">Loading songs…</p> : onMore ? (
+            <button className="w-full rounded-xl border border-blue-200 bg-white text-sm font-semibold text-blue-700" onClick={onMore}>
+              {state === "failed" ? "Couldn’t load songs. Retry" : "Show more songs"}
+            </button>
+          ) : null}
+          {!songs.length && state === "ready" ? (
+            <div className="rounded-2xl border border-slate-200 bg-white px-4 py-8 text-center">
+              <Music aria-hidden className="mx-auto mb-3 size-7 text-blue-600" />
+              <p role="status" className="text-sm font-semibold text-blue-950">{query ? "No matching songs" : "No songs yet"}</p>
+              {query ? <button type="button" className="text-sm font-semibold text-blue-600 hover:underline" onClick={() => changeSongSearch("")}>Clear search</button> : null}
+            </div>
+          ) : null}
+          {songs.length ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+              <span>{(currentSongPage - 1) * songPageSize + 1}–{Math.min(currentSongPage * songPageSize, songs.length)} of {songs.length}</span>
+              <label className="flex items-center gap-2">
+                Per page
+                <select value={songPageSize} onChange={(event) => { setSongPageSize(Number(event.target.value)); setSongPage(1); }} className="rounded-lg border border-slate-200 bg-white px-2 py-1.5">
+                  {[5, 10, 20].map((size) => <option key={size} value={size}>{size}</option>)}
+                </select>
+              </label>
+              {songPageCount > 1 ? (
+                <div className="flex items-center gap-2">
+                  <button type="button" aria-label="Previous page" disabled={currentSongPage === 1} onClick={() => setSongPage(currentSongPage - 1)} className="grid size-11 place-items-center rounded-xl border border-slate-200 bg-white text-blue-700 enabled:hover:bg-blue-50 disabled:opacity-40"><ChevronLeft className="size-4" /></button>
+                  Page {currentSongPage} of {songPageCount}
+                  <button type="button" aria-label="Next page" disabled={currentSongPage === songPageCount} onClick={() => setSongPage(currentSongPage + 1)} className="grid size-11 place-items-center rounded-xl border border-slate-200 bg-white text-blue-700 enabled:hover:bg-blue-50 disabled:opacity-40"><ChevronRight className="size-4" /></button>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       ) : null}
+      {selectedSong ? (
+        <LyricsReader song={selectedSong} onClose={closeLyrics} />
+      ) : null}
+    </div>
+  );
+}
 
-      <div className="grid gap-2.5">
-        <MobileSearch label="Search by song or artist" value={query} onChange={onSearch} />
-        {songs.map((song) => (
-          <article key={song.id} className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm">
-            <div className="min-w-0">
-              <h3 className="text-sm font-bold text-slate-900">{song.title}</h3>
-              {song.archived ? <span className="text-xs text-amber-800">Archived</span> : null}
-              <p className="mt-0.5 text-xs text-slate-500">
-                {song.artist || "Worship song"}
-                {song.tempo ? ` · ${song.tempo} BPM` : ""}
-              </p>
+function LyricsReader({ song, onClose }: { song: SongItem; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [size, setSize] = useState(18);
+  const lyrics = song.lyrics?.trim();
+
+  useEffect(() => {
+    const element = dialog.current!;
+    element.showModal();
+    return () => element.close();
+  }, []);
+
+  return (
+    <dialog ref={dialog} role="dialog" aria-label={song.title + " lyrics"} onCancel={onClose}
+      className="fixed inset-0 m-auto mb-0 max-h-[92dvh] w-full max-w-xl rounded-t-3xl bg-white text-slate-800 shadow-2xl backdrop:bg-slate-950/45 backdrop:backdrop-blur-sm sm:mb-auto sm:rounded-3xl">
+      <div className="flex max-h-[92dvh] flex-col">
+        <header className="flex shrink-0 items-start gap-3 border-b border-blue-100 bg-linear-to-br from-blue-50 to-indigo-50/50 px-5 py-4">
+          <div className="min-w-0 flex-1">
+            <div className="mb-1 flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-blue-700">
+              <Music aria-hidden className="size-4" /> Lyrics
             </div>
+            <h2 className="max-h-[16dvh] overflow-y-auto text-xl font-bold leading-tight text-blue-950 [overflow-wrap:anywhere]">{song.title}</h2>
+          </div>
+          <button type="button" aria-label="Close lyrics" onClick={onClose} className="grid size-11 shrink-0 place-items-center rounded-full bg-white text-slate-600 shadow-sm hover:text-blue-700">
+            <X className="size-5" />
+          </button>
+        </header>
+        <div tabIndex={0} className="min-h-0 space-y-6 overflow-y-auto overscroll-contain px-5 py-6 leading-[1.75] [overflow-wrap:anywhere] sm:px-8" style={{ fontSize: size }}>
+          {lyrics ? lyrics.split(/\r?\n(?:[ \t]*\r?\n)+/).map((verse, index) => (
+            <p key={index} className="whitespace-pre-wrap">{verse}</p>
+          )) : (
+            <p className="py-8 text-center text-sm text-slate-500">No lyrics available.</p>
+          )}
+        </div>
+        {lyrics || song.youtube_url ? (
+          <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-100 bg-slate-50 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+            {lyrics ? (
+              <div role="group" aria-label="Lyrics text size" className="flex items-center divide-x divide-slate-100 rounded-xl border border-slate-200 bg-white font-semibold text-blue-700">
+                <button type="button" aria-label="Decrease text size" disabled={size <= 14} onClick={() => setSize(size - 2)} className="size-11 text-sm disabled:opacity-40">A−</button>
+                <button type="button" aria-label="Increase text size" disabled={size >= 30} onClick={() => setSize(size + 2)} className="size-11 text-lg disabled:opacity-40">A+</button>
+              </div>
+            ) : null}
             {song.youtube_url ? (
-              <a
-                href={song.youtube_url}
-                target="_blank"
-                rel="noreferrer"
-                className="shrink-0 rounded-lg bg-blue-50 px-2.5 py-1.5 text-xs font-bold text-blue-700"
-              >
-                Listen
+              <a href={song.youtube_url} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-blue-700 hover:underline">
+                Listen on YouTube <ExternalLink aria-hidden className="size-4" />
               </a>
             ) : null}
-          </article>
-        ))}
-        {state === "loading" ? <p role="status" className="text-center text-sm text-slate-600">Loading songs?</p> : onMore ? (
-          <button className="rounded-xl border border-blue-200 bg-white text-sm font-bold text-blue-700" onClick={onMore}>
-            {state === "failed" ? "Couldn?t load songs. Retry" : "Show more songs"}
-          </button>
-        ) : null}
-        {!songs.length && state === "ready" ? (
-          <p className="rounded-2xl border border-dashed border-slate-200 py-8 text-center text-sm text-slate-500">
-            {query ? "No matching songs." : "No songs available."}
-          </p>
+          </footer>
         ) : null}
       </div>
-      </> : null}
-    </div>
+    </dialog>
   );
 }
 

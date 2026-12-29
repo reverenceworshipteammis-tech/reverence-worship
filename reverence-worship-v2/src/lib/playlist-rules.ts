@@ -26,6 +26,11 @@ export function playlistServiceLabel(serviceNumber: number) {
   return `Service ${serviceNumberWords[serviceNumber - 1] ?? serviceNumber}`;
 }
 
+// Index 0 is the standalone hymn section. Services are numbered from 1.
+export function playlistSectionLabel(number: number, titles: readonly string[] = []) {
+  return titles[number]?.trim() || (number === 0 ? "Hymns" : playlistServiceLabel(number));
+}
+
 export function compactPlaylistSessions<T>(sessions: readonly (T | null | undefined)[]) {
   return sessions.filter((session): session is T => session != null);
 }
@@ -67,6 +72,32 @@ export function groupPlaylistSessionsByService<
         .sort((left, right) => left.displayOrder - right.displayOrder),
     };
   });
+}
+
+export function playlistDisplayGroups<
+  T extends { serviceNumber: number; displayOrder: number; name: string; songs: { id: number }[] },
+>(serviceCount: number, sessions: T[], titles: readonly string[] = []) {
+  const isHymns = (session: T) => session.name.trim().toLowerCase() === "hymns";
+  const groups = groupPlaylistSessionsByService(serviceCount, sessions.filter((session) => !isHymns(session)))
+    .map((group) => ({ ...group, label: playlistSectionLabel(group.serviceNumber, titles) }));
+  const hymns = sessions.filter(isHymns);
+  if (!hymns.length) return groups;
+
+  // Older playlists stored the same hymns in every service.
+  const seen = new Set<number>();
+  const songs = hymns.flatMap((session) => session.songs).filter((song) => {
+    if (seen.has(song.id)) return false;
+    seen.add(song.id);
+    return true;
+  });
+  if (songs.length) {
+    groups.push({
+      serviceNumber: 0,
+      label: playlistSectionLabel(0, titles),
+      sessions: [{ ...hymns[0], name: "", songs }],
+    });
+  }
+  return groups;
 }
 
 export type ParsedPlaylistSession = {

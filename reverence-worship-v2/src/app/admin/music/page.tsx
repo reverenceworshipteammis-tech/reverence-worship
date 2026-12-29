@@ -130,6 +130,7 @@ export default async function MusicPage() {
         title: playlist.title,
         description: playlist.description,
         serviceCount: playlist.serviceCount,
+        sectionTitles: playlist.sectionTitles,
         createdAt: formatDate(playlist.createdAt),
         sessions: playlist.sessions.map((session) => ({
           id: session.id,

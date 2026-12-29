@@ -83,7 +83,9 @@ export function mobileVisibleFeatures(user: {
     "view-reports",
     "export-reports",
   ]);
-  const playlists = hasPermission(permissions, "music-ministry", "view-playlists");
+  const managePlaylists = hasPermission(permissions, "music-ministry", "manage-playlists");
+  const deletePlaylists = hasPermission(permissions, "music-ministry", "delete-playlists");
+  const playlists = hasPermission(permissions, "music-ministry", "view-playlists") || managePlaylists;
   const announcements = hasPermission(permissions, "announcements", "view");
   const permission = hasAnyPermission(permissions, "discipline", [
     "view-own-permission-requests",
@@ -152,6 +154,8 @@ export function mobileVisibleFeatures(user: {
     disciplineDpt,
     musicDpt,
     manageSongs,
+    managePlaylists,
+    deletePlaylists,
     intercessionDpt,
     socialDpt,
     financeDpt,
