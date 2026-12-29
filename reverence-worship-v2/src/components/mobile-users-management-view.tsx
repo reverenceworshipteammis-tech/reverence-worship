@@ -8,6 +8,7 @@ type User = {
   name: string;
   email: string;
   phone?: string | null;
+  joinedAt?: string;
   dateOfBirth?: string | null;
   province?: string | null;
   district?: string | null;
