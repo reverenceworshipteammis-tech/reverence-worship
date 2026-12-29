@@ -395,8 +395,7 @@ export function MobilePermissionView({
               {preset === "Custom" && (
                 <div className="grid gap-3 min-[375px]:grid-cols-2">
                   <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-700">
-                    Start date
-                    <small lang="rw" className="text-[11px] font-medium text-slate-600">Itariki yo gutangira</small>
+                    <span>Start date / <small lang="rw" className="text-[11px] font-medium text-slate-600">Guhera ryari?</small></span>
                     <input type="date" required value={startDate} onChange={(event) => {
                       const date = event.target.value;
                       setStartDate(date);
@@ -404,8 +403,7 @@ export function MobilePermissionView({
                     }} className="w-full rounded-xl border border-slate-200 bg-white px-2 py-2" />
                   </label>
                   <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-700">
-                    End date
-                    <small lang="rw" className="text-[11px] font-medium text-slate-600">Itariki yo kurangiza</small>
+                    <span>End date / <small lang="rw" className="text-[11px] font-medium text-slate-600">Kugera ryari?</small></span>
                     <input type="date" required min={startDate} value={endDate} onChange={(event) => setEndDate(event.target.value)}
                       className="w-full rounded-xl border border-slate-200 bg-white px-2 py-2" />
                   </label>
@@ -433,9 +431,7 @@ export function MobilePermissionView({
                 )}
               </div>
               <label className="grid gap-2 text-sm font-semibold text-blue-950">
-                <span>Reason for absence *
-                  <small lang="rw" className="block text-xs font-normal text-slate-600">Sobanura impamvu usaba uruhushya.</small>
-                </span>
+                <span>Reason for absence / <span lang="rw">Impamvu *</span></span>
                 <textarea required maxLength={2000} ref={reasonRef} value={reason}
                   onChange={(event) => setReason(event.target.value)}
                   placeholder="Explain the reason for the absence…"
@@ -447,8 +443,8 @@ export function MobilePermissionView({
               <button type="submit" disabled={busy || !canSave}
                 className="flex min-h-14 w-full items-center justify-center gap-2 rounded-2xl bg-blue-700 text-sm font-bold text-white disabled:bg-slate-200 disabled:text-slate-600">
                 {busy ? <LoaderCircle className="size-4 animate-spin" /> : <Send className="size-4" />}
-                <span>{busy ? "Saving…" : editingItem ? "Update request" : "Submit request"}
-                  <small lang="rw" className="block text-xs font-medium">{busy ? "Tegereza…" : editingItem ? "Bika impinduka" : "Ohereza ubusabe"}</small>
+                <span>{busy ? "Saving…" : "Submit request"}
+                  <small lang="rw" className="block text-xs font-medium">{busy ? "Tegereza…" : "Ohereza"}</small>
                 </span>
               </button>
               <button type="button" disabled={busy} onClick={() => setFormOpen(false)} className="mt-1 w-full text-sm font-semibold text-slate-600">
@@ -505,9 +501,15 @@ export function MobilePermissionView({
           const isRejecting = rejectingItem?.id === item.id;
           const canDeleteItem = permissions.delete && item.status === "pending";
           const isConfirmingDelete = canDeleteItem && confirmDeleteId === item.id;
+          const actionCount =
+            (canDecideItem ? 2 : 0)
+            + (canEditItem ? 1 : 0)
+            + (canDeleteItem ? 1 : 0);
 
           return (
-            <article key={item.id} className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-[0_2px_6px_rgba(15,40,85,0.04)]">
+            <article key={item.id} className={`rounded-2xl border bg-white p-3.5 shadow-[0_2px_6px_rgba(15,40,85,0.04)] ${
+              item.status === "pending" ? "border-amber-200" : "border-slate-200"
+            }`}>
               <div className={permissions.view_all ? "grid grid-cols-[auto_1fr_auto] items-center gap-x-2 gap-y-1" : "flex items-center gap-2"}>
                 {permissions.view_all ? (
                   <span aria-hidden="true" className="row-span-2 grid size-9 self-start place-items-center rounded-full bg-blue-50 text-xs font-bold uppercase text-blue-700">
@@ -610,7 +612,9 @@ export function MobilePermissionView({
               ) : null}
 
               {(canDecideItem || canEditItem || canDeleteItem) && !isRejecting && !isConfirmingDelete ? (
-                <div className="mt-3 grid grid-cols-2 gap-2 border-t border-slate-100 pt-2.5 [&>button]:justify-center">
+                <div className={`mt-3 grid gap-2 border-t border-slate-100 pt-2.5 [&>button]:justify-center ${
+                  actionCount === 1 ? "grid-cols-1" : "grid-cols-2"
+                }`}>
                   {canDecideItem ? (
                     <>
                       <button
