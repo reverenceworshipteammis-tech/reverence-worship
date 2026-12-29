@@ -16,7 +16,7 @@ self.addEventListener("push", (event) => {
     icon: "/pwa-icon-512.png",
     // Android uses the badge in the collapsed status bar. This asset has a
     // transparent background, so it does not render as a white square.
-    badge: "/logo.png",
+    badge: "/logo-for-notification.png",
     tag: notificationId ? `reverence-${notificationId}` : "reverence-notification",
     renotify: Boolean(notificationId),
     silent: false,
