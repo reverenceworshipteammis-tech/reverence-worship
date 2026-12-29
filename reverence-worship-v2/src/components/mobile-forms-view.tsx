@@ -518,7 +518,7 @@ export function MobileFormsView({
           href="/admin/intercession"
           className="flex items-center justify-between rounded-2xl border border-blue-200 bg-blue-50 p-3.5 text-xs font-bold text-blue-800"
         >
-          <span>Open Intercession Form Builder & Reports</span>
+          <span>Open Intercession & Spiritual Action Plans</span>
           <ExternalLink className="size-4" />
         </a>
       ) : null}
