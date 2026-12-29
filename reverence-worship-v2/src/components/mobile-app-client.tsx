@@ -845,6 +845,30 @@ export function MobileAppClient() {
     }
   }
 
+  async function disablePush() {
+    setPushBusy(true);
+    setError("");
+    try {
+      if ("serviceWorker" in navigator) {
+        const registration = await navigator.serviceWorker.ready;
+        const subscription = await registration.pushManager.getSubscription();
+        if (subscription) {
+          await request("/api/mobile/web-push", {
+            method: "DELETE",
+            body: JSON.stringify({ endpoint: subscription.endpoint }),
+          });
+          await subscription.unsubscribe();
+        }
+      }
+      setPushStatus("idle");
+      if (user) window.localStorage.removeItem(pushPromptKey(user.id));
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Unable to disable notifications.");
+    } finally {
+      setPushBusy(false);
+    }
+  }
+
   if (loading) {
     return (
       <main className="grid min-h-dvh place-items-center bg-slate-950 text-white">
@@ -1128,6 +1152,7 @@ export function MobileAppClient() {
               pushStatus={pushStatus}
               pushBusy={pushBusy}
               onEnablePush={enablePush}
+              onDisablePush={disablePush}
               onInstall={install}
               onSignOut={signOut}
             />
@@ -1864,6 +1889,7 @@ function ProfileView({
   pushStatus,
   pushBusy,
   onEnablePush,
+  onDisablePush,
   onInstall,
   onSignOut,
 }: {
@@ -1872,6 +1898,7 @@ function ProfileView({
   pushStatus: "idle" | "enabled" | "unsupported" | "unavailable";
   pushBusy: boolean;
   onEnablePush: () => void;
+  onDisablePush: () => void;
   onInstall: () => void;
   onSignOut: () => void;
 }) {
@@ -1908,7 +1935,16 @@ function ProfileView({
                 ? "The server is waiting for notification keys."
                 : "Receive account-specific alerts even when the app is closed."}
         </p>
-        {pushStatus !== "enabled" && pushStatus !== "unsupported" ? (
+        {pushStatus === "enabled" ? (
+          <button
+            onClick={onDisablePush}
+            disabled={pushBusy}
+            className="mt-3 inline-flex items-center gap-2 rounded-xl border border-rose-200 bg-white px-3 py-2 text-sm font-bold text-rose-700 disabled:opacity-60"
+          >
+            {pushBusy ? <LoaderCircle className="size-4 animate-spin" /> : <Bell className="size-4" />}
+            Disable notifications
+          </button>
+        ) : pushStatus !== "unsupported" ? (
           <button
             onClick={onEnablePush}
             disabled={pushBusy}
