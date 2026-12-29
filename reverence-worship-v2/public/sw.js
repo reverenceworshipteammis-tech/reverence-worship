@@ -14,7 +14,9 @@ self.addEventListener("push", (event) => {
   event.waitUntil(self.registration.showNotification(data.title || "Reverence Worship", {
     body: data.body || "You have a new notification.",
     icon: "/pwa-icon-512.png",
-    badge: "/pwa-icon-192.png",
+    // Android uses the badge in the collapsed status bar. This asset has a
+    // transparent background, so it does not render as a white square.
+    badge: "/logo.png",
     tag: notificationId ? `reverence-${notificationId}` : "reverence-notification",
     renotify: Boolean(notificationId),
     silent: false,
