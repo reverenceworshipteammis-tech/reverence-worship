@@ -2,7 +2,7 @@
 
 import { MobileSearch } from "./mobile-search";
 import { useState } from "react";
-import { ArrowLeft, CalendarDays, CheckCircle2, ChevronRight, LoaderCircle, Lock } from "lucide-react";
+import { ArrowLeft, CalendarDays, CheckCircle2, ChevronRight, ExternalLink, LoaderCircle, Lock } from "lucide-react";
 import { IntercessionQuestionImages } from "@/components/intercession-question-images";
 import { IntercessionRichText } from "@/components/intercession-rich-text";
 import { IntercessionTakeForm, type TakeFormSubmitResult } from "@/components/intercession-take-form";
@@ -135,6 +135,7 @@ function formStatusBadge(status: FormItem["status"]) {
 export function MobileFormsView({
   forms,
   results,
+  canManageForms,
   onLoadFormDetail,
   onSubmitForm,
   onLoadSubmissionDetail,
@@ -142,6 +143,7 @@ export function MobileFormsView({
 }: {
   forms: FormItem[];
   results: FormResultItem[];
+  canManageForms: boolean;
   onLoadFormDetail: (formId: number) => Promise<MobileFormDetailPayload>;
   onSubmitForm: (formId: number, formData: FormData) => Promise<TakeFormSubmitResult>;
   onLoadSubmissionDetail: (submissionId: number) => Promise<MobileSubmissionDetailPayload>;
@@ -509,6 +511,16 @@ export function MobileFormsView({
 
       {detailError ? (
         <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800">{detailError}</p>
+      ) : null}
+
+      {canManageForms ? (
+        <a
+          href="/admin/intercession"
+          className="flex items-center justify-between rounded-2xl border border-blue-200 bg-blue-50 p-3.5 text-xs font-bold text-blue-800"
+        >
+          <span>Open Intercession & Spiritual Action Plans</span>
+          <ExternalLink className="size-4" />
+        </a>
       ) : null}
 
       {section === "available" ? (

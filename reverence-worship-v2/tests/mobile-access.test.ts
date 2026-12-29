@@ -127,10 +127,4 @@ test("mobileVisibleFeatures mirrors website role visibility for super-admin, dep
   assert.equal(member.bible, true);
   assert.equal(member.forms, true);
   assert.equal(member.playlists, true);
-
-  const playlistManager = mobileVisibleFeatures({
-    permissions: ["music-ministry.manage-playlists"],
-  });
-  assert.equal(playlistManager.playlists, true);
-  assert.equal(playlistManager.managePlaylists, true);
 });

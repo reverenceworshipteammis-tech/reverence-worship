@@ -1,22 +1,18 @@
-import { playlistDisplayGroups } from "@/lib/playlist-rules";
+import { groupPlaylistSessionsByService } from "@/lib/playlist-rules";
 
 export type PlaylistSummary = {
   id: number;
   title: string;
   description: string | null;
   serviceCount: number;
-  sectionTitles?: string[];
   sessions: {
     id: number;
     serviceNumber: number;
     displayOrder: number;
     name: string;
     songs: {
-      id: number;
       title: string;
       artist: string | null;
-      lyrics?: string | null;
-      youtubeLink?: string | null;
       keySignature: string | null;
       assignedSinger: string | null;
     }[];
@@ -66,7 +62,7 @@ function loadCanvasImage(source: string) {
 
 export async function downloadPlaylistImage(playlist: PlaylistSummary) {
   const width = 1080;
-  const serviceGroups = playlistDisplayGroups(playlist.serviceCount, playlist.sessions, playlist.sectionTitles).map((service) => ({
+  const serviceGroups = groupPlaylistSessionsByService(playlist.serviceCount, playlist.sessions).map((service) => ({
     ...service,
     sessions: service.sessions.filter((session) => session.name.trim() || session.songs.length > 0),
   }));
@@ -117,11 +113,14 @@ export async function downloadPlaylistImage(playlist: PlaylistSummary) {
   context.font = "700 34px Georgia, serif";
   context.fillText("♪", 952, 158);
 
-  const heading = playlist.title.trim();
+  const heading = playlist.title.replace(/\bplaylist\b/gi, "").trim() || "WORSHIP";
   context.textAlign = "center";
   context.fillStyle = "#08264d";
   context.font = "800 70px Arial, sans-serif";
-  context.fillText(fitCanvasText(context, heading, 850), width / 2, 280);
+  context.fillText(fitCanvasText(context, heading.toUpperCase(), 850), width / 2, 240);
+  context.fillStyle = "#d89b13";
+  context.font = "800 76px Arial, sans-serif";
+  context.fillText("PLAYLIST", width / 2, 318);
 
   let currentY = 366;
   for (const service of serviceGroups) {
@@ -144,7 +143,7 @@ export async function downloadPlaylistImage(playlist: PlaylistSummary) {
     context.fill();
     context.fillStyle = "#ffffff";
     context.textAlign = "center";
-    context.fillText(fitCanvasText(context, serviceTitle, badgeWidth - 48), width / 2, currentY + 41);
+    context.fillText(serviceTitle, width / 2, currentY + 41);
     currentY += 94;
 
     for (const session of service.sessions) {
@@ -186,17 +185,16 @@ export async function downloadPlaylistImage(playlist: PlaylistSummary) {
           context.fillStyle = "#08264d";
           context.font = "700 27px Arial, sans-serif";
           context.textAlign = "left";
-          const details = song.keySignature ? `Key: ${song.keySignature}` : "";
-          const leader = song.assignedSinger?.trim();
-          const suffix = leader ? ` (${fitCanvasText(context, leader, 280)})` : "";
-          const available = width - 204 - (details ? 235 : 0);
-          const title = fitCanvasText(context, song.title, available - context.measureText(suffix).width);
-          context.fillText(title + suffix, 132, currentY + 9);
+          context.fillText(fitCanvasText(context, song.title, 540), 132, currentY + 9);
+
+          const details = [song.keySignature ? `Key: ${song.keySignature}` : null, song.assignedSinger]
+            .filter(Boolean)
+            .join("  |  ");
           if (details) {
             context.fillStyle = "#5f6f84";
             context.font = "600 22px Arial, sans-serif";
             context.textAlign = "right";
-            context.fillText(fitCanvasText(context, details, 210), width - 72, currentY + 7);
+            context.fillText(fitCanvasText(context, details, 330), width - 72, currentY + 7);
           }
           currentY += 70;
         });

@@ -6,35 +6,8 @@ import {
   movePlaylistSession,
   parsePlaylistServiceCount,
   parsePlaylistSessions,
-  playlistDisplayGroups,
   playlistServiceLabel,
 } from "../src/lib/playlist-rules";
-
-test("hymns appear once after services for new and previously duplicated playlists", () => {
-  const services = [1, 2].map((serviceNumber) => ({
-    serviceNumber, displayOrder: 1, name: "", songs: [{ id: serviceNumber }],
-  }));
-  const hymn = { serviceNumber: 2, displayOrder: 2, name: "Hymns", songs: [{ id: 3 }, { id: 4 }] };
-  for (const hymns of [[hymn], [{ ...hymn, serviceNumber: 1 }, hymn]]) {
-    const groups = playlistDisplayGroups(2, [...services, ...hymns]);
-    assert.deepEqual(groups.map((group) => group.label), ["Service One", "Service Two", "Hymns"]);
-    assert.deepEqual(groups.map((group) => group.sessions.flatMap((session) => session.songs.map((song) => song.id))), [[1], [2], [3, 4]]);
-    assert.equal(groups[2].sessions[0].name, "");
-    assert.equal(hymn.name, "Hymns");
-  }
-  assert.equal(playlistDisplayGroups(2, services).length, 2);
-});
-
-test("custom section names do not change the type, order or contents of a group", () => {
-  const sessions = [
-    { serviceNumber: 1, displayOrder: 1, name: "", songs: [{ id: 1 }] },
-    { serviceNumber: 2, displayOrder: 1, name: "Hymns", songs: [{ id: 7 }] },
-  ];
-  const groups = playlistDisplayGroups(2, sessions, ["Closing", "Morning", "  "]);
-  assert.deepEqual(groups.map(({ label }) => label), ["Morning", "Service Two", "Closing"]);
-  assert.deepEqual(groups[2].sessions[0].songs, [{ id: 7 }]);
-  assert.equal(sessions[1].name, "Hymns");
-});
 
 test("playlist session reordering uses the latest valid state", () => {
   const sessions = [

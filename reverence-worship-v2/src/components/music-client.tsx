@@ -10,7 +10,7 @@ import { ActionPlanTaskTemplateButtons } from "@/components/action-plan-task-tem
 import { DepartmentActionPlanManager } from "@/components/department-action-plan-manager";
 import {
   compactPlaylistSessions,
-  playlistDisplayGroups,
+  groupPlaylistSessionsByService,
   MAX_PLAYLIST_SERVICES,
   MAX_PLAYLIST_SESSIONS_PER_SERVICE,
   MIN_PLAYLIST_SERVICES,
@@ -117,7 +117,6 @@ type Playlist = {
   title: string;
   description: string | null;
   serviceCount: number;
-  sectionTitles: string[];
   createdAt: string;
   sessions: PlaylistSession[];
 };
@@ -2831,7 +2830,7 @@ export function MusicClient({
           <div className="max-h-[70vh] overflow-y-auto p-5">
             {viewingPlaylist.sessions.length > 0 ? (
               <div className="space-y-5">
-                {playlistDisplayGroups(viewingPlaylist.serviceCount, viewingPlaylist.sessions, viewingPlaylist.sectionTitles).map((service) => (
+                {groupPlaylistSessionsByService(viewingPlaylist.serviceCount, viewingPlaylist.sessions).map((service) => (
                   <section key={service.serviceNumber}>
                     <h3 className="mb-2 rounded-full bg-blue-950 px-4 py-2 text-center text-sm font-bold uppercase tracking-wide text-white">
                       {service.label}
@@ -2850,11 +2849,11 @@ export function MusicClient({
                                   className="w-full rounded-xl border border-gray-200 p-3 text-left transition hover:border-blue-300 hover:bg-blue-50/60 focus-visible:border-blue-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-200"
                                   aria-label={`View lyrics for ${song.title}`}
                                 >
-                                  <div className="text-sm font-semibold text-gray-800 [overflow-wrap:anywhere]">
-                                    {index + 1}. {song.title}
-                                    {song.assignedSinger?.trim() ? <span className="font-medium text-gray-600"> ({song.assignedSinger.trim()})</span> : null}
+                                  <div className="text-sm font-semibold text-gray-800">{index + 1}. {song.title}</div>
+                                  <div className="mt-1 flex flex-wrap gap-2 text-xs text-gray-500">
+                                    {song.keySignature ? <span>Key: {song.keySignature}</span> : null}
+                                    {song.assignedSinger ? <span>Singer: {song.assignedSinger}</span> : null}
                                   </div>
-                                  {song.keySignature ? <div className="mt-1 text-xs text-gray-500">Key: {song.keySignature}</div> : null}
                                 </button>
                               ))}
                             </div>

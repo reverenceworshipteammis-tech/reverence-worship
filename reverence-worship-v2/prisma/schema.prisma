@@ -838,7 +838,6 @@ model Playlist {
   title        String
   description  String?
   serviceCount Int      @default(1) @map("service_count")
-  sectionTitles String[] @default([]) @map("section_titles")
   createdBy    Int?     @map("created_by")
   createdAt    DateTime @default(now()) @map("created_at")
   updatedAt    DateTime @updatedAt @map("updated_at")
