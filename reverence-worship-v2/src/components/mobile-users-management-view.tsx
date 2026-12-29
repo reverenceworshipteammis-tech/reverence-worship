@@ -24,14 +24,19 @@ type User = {
   roles: string[];
 };
 type Role = { id: number; displayName: string };
+type Guest = { id: number; name: string; email: string; phone: string; status: string; joinedAt: string };
 type EditData = { name: string; email: string; phone: string; dateOfBirth: string; province: string; district: string; sector: string; cell: string; village: string; gender: string; maritalStatus: string; membershipType: string; occupation: string; skills: string; status: string };
 const emptyEditData: EditData = { name: "", email: "", phone: "", dateOfBirth: "", province: "", district: "", sector: "", cell: "", village: "", gender: "", maritalStatus: "", membershipType: "", occupation: "", skills: "", status: "active" };
 
 export function MobileUsersManagementView({ token }: { token: string | null }) {
   const [users, setUsers] = useState<User[]>([]);
+  const [guests, setGuests] = useState<Guest[]>([]);
   const [roles, setRoles] = useState<Role[]>([]);
   const [stats, setStats] = useState<Record<string, number>>({});
   const [query, setQuery] = useState("");
+  const [guestQuery, setGuestQuery] = useState("");
+  const [guestStatus, setGuestStatus] = useState("");
+  const [activeTab, setActiveTab] = useState<"users" | "guests">("users");
   const [role, setRole] = useState("");
   const [roleUser, setRoleUser] = useState<User | null>(null);
   const [viewUser, setViewUser] = useState<User | null>(null);
@@ -48,6 +53,7 @@ export function MobileUsersManagementView({ token }: { token: string | null }) {
     const data = await response.json();
     if (!response.ok) throw new Error(data.message);
     setUsers(data.users ?? []);
+    setGuests(data.guests ?? []);
     setRoles(data.roles ?? []);
     setStats(data.stats ?? {});
   }
@@ -70,6 +76,7 @@ export function MobileUsersManagementView({ token }: { token: string | null }) {
       ),
     [users, role, query],
   );
+  const visibleGuests = useMemo(() => guests.filter((guest) => (!guestStatus || guest.status === guestStatus) && `${guest.name} ${guest.email} ${guest.phone}`.toLowerCase().includes(guestQuery.toLowerCase())), [guests, guestQuery, guestStatus]);
   async function saveRoles() {
     if (!roleUser) return;
     const response = await fetch("/api/mobile/admin/users", {
@@ -109,22 +116,22 @@ export function MobileUsersManagementView({ token }: { token: string | null }) {
   return (
     <div className="min-h-full space-y-3 bg-[#f1f3f7] p-2">
       <div className="grid grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-white p-1 shadow-sm">
-        <button className="rounded-lg bg-blue-50 py-2 text-xs font-semibold text-blue-700">
+        <button onClick={() => setActiveTab("users")} className={`rounded-lg py-2 text-xs font-semibold ${activeTab === "users" ? "bg-blue-50 text-blue-700" : "text-slate-600"}`}>
           Users
         </button>
-        <button className="rounded-lg py-2 text-xs font-semibold text-slate-600">
+        <button onClick={() => setActiveTab("guests")} className={`rounded-lg py-2 text-xs font-semibold ${activeTab === "guests" ? "bg-blue-50 text-blue-700" : "text-slate-600"}`}>
           Guests
         </button>
       </div>
-      <div className="grid grid-cols-2 gap-2">
+      {activeTab === "users" ? <div className="grid grid-cols-2 gap-2">
         {cards.map(([key, label]) => (
           <div key={key} className="rounded-xl border border-slate-200 bg-white p-2.5 shadow-sm">
             <span className="flex items-center gap-2 text-[8px] font-semibold text-slate-500"><span className="grid size-7 place-items-center rounded-full bg-slate-100">{statIcons[key]}</span>{label}</span>
             <b className="mt-1 block text-lg text-slate-900">{stats[key] ?? 0}</b>
           </div>
         ))}
-      </div>
-      <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+      </div> : null}
+      {activeTab === "users" ? <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
         <label className="text-[11px] font-semibold text-slate-600">
           Search name or email
         </label>
@@ -152,13 +159,13 @@ export function MobileUsersManagementView({ token }: { token: string | null }) {
             Reset
           </button>
         </div>
-      </div>
+      </div> : <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"><div className="grid grid-cols-[1fr_auto] gap-2"><div><label className="text-[11px] font-semibold text-slate-600">Search guests</label><MobileSearch label="Name, email, or phone" value={guestQuery} onChange={setGuestQuery} /></div><label className="text-[11px] font-semibold text-slate-600">Status<select value={guestStatus} onChange={(e) => setGuestStatus(e.target.value)} className="mt-1 w-full rounded-lg bg-slate-50 px-2 py-2 text-sm"><option value="">All statuses</option><option value="pending">Pending</option><option value="approved">Approved</option><option value="rejected">Rejected</option></select></label></div><button onClick={() => { setGuestQuery(guestQuery.trim()); }} className="mt-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white">Search</button></div>}
       {error ? (
         <p className="rounded-lg bg-rose-50 p-3 text-sm text-rose-700">
           {error}
         </p>
       ) : null}
-      <div className="space-y-3">
+      {activeTab === "users" ? <div className="space-y-3">
         {visible.map((user) => (
           <article key={user.id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
             <div className="flex items-start gap-2">
@@ -205,7 +212,7 @@ export function MobileUsersManagementView({ token }: { token: string | null }) {
             </div>
           </article>
         ))}
-      </div>
+      </div> : <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm"><div className="grid grid-cols-[1.4fr_1fr_auto] gap-2 border-b bg-slate-50 px-2 py-2 text-[10px] font-semibold uppercase text-slate-500"><span>Guest / Email</span><span>Phone</span><span>Status</span></div>{visibleGuests.map((guest) => <div key={guest.id} className="grid grid-cols-[1.4fr_1fr_auto] items-center gap-2 border-b border-slate-100 px-2 py-3"><div className="flex min-w-0 items-center gap-2"><span className="grid size-7 shrink-0 place-items-center rounded-full bg-blue-600 text-[10px] font-bold text-white">{guest.name.slice(0, 2).toUpperCase()}</span><div className="min-w-0"><p className="text-xs font-medium text-slate-900">{guest.name}</p><p className="break-all text-[10px] text-slate-500">{guest.email}</p></div></div><span className="text-[10px] text-slate-600">{guest.phone}</span><span className={`rounded-full px-2 py-1 text-[10px] ${guest.status === "approved" ? "bg-emerald-100 text-emerald-700" : guest.status === "rejected" ? "bg-rose-100 text-rose-700" : "bg-amber-100 text-amber-700"}`}>{guest.status}</span></div>)}</div>}
       {roleUser ? (
         <div className="fixed inset-0 z-50 grid place-items-center bg-black/30 p-4">
           <div className="w-full max-w-sm rounded-2xl bg-white p-4">

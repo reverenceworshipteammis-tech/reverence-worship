@@ -7,11 +7,12 @@ import { excludeSuperAdminUserWhere } from "@/lib/system-account-rules";
 
 async function userPayload() {
   const users = await prisma.user.findMany({ where: excludeSuperAdminUserWhere(), orderBy: [{ status: "asc" }, { name: "asc" }], take: 500, select: { id: true, name: true, email: true, phone: true, dateOfBirth: true, province: true, district: true, sector: true, cell: true, village: true, gender: true, maritalStatus: true, membershipType: true, occupation: true, skills: true, createdAt: true, status: true, roles: { select: { role: { select: { displayName: true, name: true } } } } } });
-  const [statusRows, roles] = await Promise.all([
+  const [statusRows, roles, guests] = await Promise.all([
     prisma.user.groupBy({ by: ["status"], _count: { _all: true }, where: excludeSuperAdminUserWhere() }),
     prisma.role.findMany({ where: { name: { not: "super-admin" } }, orderBy: { displayName: "asc" }, select: { id: true, name: true, displayName: true } }),
+    prisma.communityGuestRequest.findMany({ orderBy: { id: "desc" }, take: 500, select: { id: true, name: true, email: true, phone: true, status: true, createdAt: true } }),
   ]);
-  return { users: users.map((user) => ({ ...user, dateOfBirth: user.dateOfBirth?.toISOString().slice(0, 10) ?? "", joinedAt: user.createdAt.toISOString(), roles: user.roles.map(({ role }) => role.displayName || role.name) })), roles, stats: { total: users.length, active: statusRows.find((row) => row.status === "active")?._count._all ?? 0, inactive: statusRows.find((row) => row.status === "inactive")?._count._all ?? 0, pending: statusRows.find((row) => row.status === "pending")?._count._all ?? 0, male: users.filter((user) => user.gender === "male").length, female: users.filter((user) => user.gender === "female").length, permanent: users.filter((user) => user.membershipType === "permanent").length } };
+  return { users: users.map((user) => ({ ...user, dateOfBirth: user.dateOfBirth?.toISOString().slice(0, 10) ?? "", joinedAt: user.createdAt.toISOString(), roles: user.roles.map(({ role }) => role.displayName || role.name) })), guests: guests.map((guest) => ({ ...guest, joinedAt: guest.createdAt.toISOString() })), roles, stats: { total: users.length, active: statusRows.find((row) => row.status === "active")?._count._all ?? 0, inactive: statusRows.find((row) => row.status === "inactive")?._count._all ?? 0, pending: statusRows.find((row) => row.status === "pending")?._count._all ?? 0, male: users.filter((user) => user.gender === "male").length, female: users.filter((user) => user.gender === "female").length, permanent: users.filter((user) => user.membershipType === "permanent").length } };
 }
 
 export async function GET(request: Request) {
