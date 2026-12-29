@@ -1000,7 +1000,7 @@ export function MobileAppClient() {
     announcements: { title: "Announcements", subtitle: "Ministry updates and team notices." },
     music: { title: "Music", subtitle: "Browse worship playlists and songs." },
     finance: { title: features.financeDpt ? "Finance" : "My Contributions", subtitle: "Contributions and payment records." },
-    forms: { title: "Forms", subtitle: "Active spiritual forms and commitments." },
+    forms: { title: features.intercessionDpt ? "Intercession" : "Forms", subtitle: features.intercessionDpt ? "Forms, submissions, and spiritual ministry work." : "Active spiritual forms and commitments." },
     users: { title: "User Management", subtitle: "Review member accounts and assigned roles." },
     profile: { title: "Profile", subtitle: "Your Reverence account, roles, and preferences." },
   };
@@ -1761,7 +1761,7 @@ function MobileMenu({
       : []),
     ...(features.bible ? [{ label: "Bible", icon: <BookOpen />, tab: "bible" as const }] : []),
     { label: "Chats", icon: <MessageCircle />, tab: "community" },
-    ...(features.forms ? [{ label: "Forms", icon: <FileText />, tab: "forms" as const }] : []),
+    ...(features.intercessionDpt || features.forms ? [{ label: features.intercessionDpt ? "Intercession" : "Forms", icon: <FileText />, tab: "forms" as const }] : []),
     ...(features.playlists || features.musicDpt
       ? [{ label: "Music", icon: <Music />, tab: "music" as const }]
       : []),

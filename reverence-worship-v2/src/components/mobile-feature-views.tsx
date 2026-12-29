@@ -120,7 +120,7 @@ export function MobileWorkspaceView({
     { show: features.announcementsManage || features.announcements, tab: "announcements" as const, title: "Announcements", copy: features.announcementsManage ? "View and publish announcements." : "Read team announcements.", icon: <Bell className="size-5" /> },
     { show: features.musicDpt || features.playlists, tab: "music" as const, title: "Music", copy: features.manageSongs ? "Browse songs and add new ones." : "View worship songs and playlists.", icon: <Music className="size-5" /> },
     { show: features.financeDpt || features.contributions, tab: "finance" as const, title: features.financeDpt ? "Finance Overview" : "My Contributions", copy: features.financeDpt ? "Recent payments and active events." : "Track your annual commitments and payments.", icon: <HandCoins className="size-5" /> },
-    { show: features.forms, tab: "forms" as const, title: "Forms", copy: "View active forms and submission status.", icon: <FileText className="size-5" /> },
+    { show: features.intercessionDpt || features.forms, tab: "forms" as const, title: features.intercessionDpt ? "Intercession" : "Forms", copy: features.intercessionDpt ? "Build forms and review spiritual submissions." : "View active forms and submission status.", icon: <FileText className="size-5" /> },
   ].filter((item) => item.show);
 
   return (
