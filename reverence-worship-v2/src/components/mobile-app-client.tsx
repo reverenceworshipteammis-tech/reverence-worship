@@ -39,6 +39,7 @@ import {
   type SongItem,
 } from "@/components/mobile-feature-views";
 import { MobileUsersManagementView } from "@/components/mobile-users-management-view";
+import { MobileSettingsView } from "@/components/mobile-settings-view";
 import {
   MobileFormsView,
   type FormItem,
@@ -116,6 +117,7 @@ type Tab =
   | "finance"
   | "forms"
   | "users"
+  | "settings"
   | "profile";
 
 function messageFrom(value: unknown, fallback: string) {
@@ -1002,6 +1004,7 @@ export function MobileAppClient() {
     finance: { title: features.financeDpt ? "Finance" : "My Contributions", subtitle: "Contributions and payment records." },
     forms: { title: features.intercessionDpt ? "Intercession & Spiritual Action Plans" : "Forms", subtitle: features.intercessionDpt ? "Forms, submissions, and spiritual action plans." : "Active spiritual forms and commitments." },
     users: { title: "User Management", subtitle: "Review member accounts and assigned roles." },
+    settings: { title: "Settings", subtitle: "Manage app and notification preferences." },
     profile: { title: "Profile", subtitle: "Your Reverence account, roles, and preferences." },
   };
 
@@ -1180,6 +1183,8 @@ export function MobileAppClient() {
           ) : null}
 
           {tab === "users" && features.usersDpt ? <MobileUsersManagementView token={token} /> : null}
+
+          {tab === "settings" && features.settings ? <MobileSettingsView pushStatus={pushStatus} pushBusy={pushBusy} onEnablePush={enablePush} /> : null}
 
           {tab === "profile" ? (
             <ProfileView
@@ -1777,6 +1782,9 @@ function MobileMenu({
       : []),
     ...(features.usersDpt
       ? [{ label: "User Management", icon: <UserCheck />, tab: "users" as const }]
+      : []),
+    ...(features.settings
+      ? [{ label: "Settings", icon: <UserRound />, tab: "settings" as const }]
       : []),
     ...(features.hasAdminWorkspace || features.parent || features.family || features.playlists || features.contributions || features.forms
       ? [{ label: "Role workspace", icon: <LayoutGrid />, tab: "workspace" as const }]
