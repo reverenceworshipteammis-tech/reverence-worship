@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
+import { notifyUsers } from "@/lib/notifications";
 import { communityPath, communityPinKey, requireCommunityUser } from "./access";
 import { attachmentImageType, attachmentLimit } from "./attachment";
 
@@ -50,7 +51,7 @@ export async function publishPost(_previous: ActionResult, formData: FormData): 
   }
 
   const content = file ? new Uint8Array(await file.arrayBuffer()) : null;
-  await prisma.communityPost.create({
+  const post = await prisma.communityPost.create({
     data: {
       authorId: user.id,
       body: body.data,
@@ -60,6 +61,28 @@ export async function publishPost(_previous: ActionResult, formData: FormData): 
       } : undefined,
     },
   });
+  try {
+    const recipients = await prisma.user.findMany({
+      where: {
+        id: { not: user.id },
+        status: "active",
+        communityMembership: null,
+      },
+      select: { id: true },
+    });
+    await notifyUsers({
+      userIds: recipients.map((recipient) => recipient.id),
+      type: "announcement",
+      title: "Community Chat",
+      message: `${user.name}: ${body.data || "Shared an attachment."}`,
+      link: "/admin/community",
+      sourceType: "community_post",
+      sourceId: post.id,
+      sendEmail: false,
+    });
+  } catch (error) {
+    console.error("Website community push notification failed.", error);
+  }
   revalidatePath(communityPath);
   return null;
 }
