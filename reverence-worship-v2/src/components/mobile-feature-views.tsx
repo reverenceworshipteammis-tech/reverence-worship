@@ -3,7 +3,7 @@
 import { MobilePlaylists } from "./mobile-playlists";
 import { MobileSearch } from "./mobile-search";
 import { useEffect, useState } from "react";
-import { BarChart3, Bell, ChevronRight, ClipboardList, ExternalLink, FileText, Gavel, HandCoins, ListMusic, LoaderCircle, Music, Plus, Receipt, ShieldCheck } from "lucide-react";
+import { BarChart3, Bell, CheckCircle2, ChevronRight, ClipboardList, ExternalLink, FileText, Gavel, HandCoins, ListMusic, LoaderCircle, Mail, Music, Pencil, Plus, Receipt, ShieldCheck, Trash2, XCircle } from "lucide-react";
 import type { mobileVisibleFeatures } from "@/lib/mobile-access";
 
 export type AdminDashboardSummary = {
@@ -20,6 +20,13 @@ export type AnnouncementItem = {
   date?: string;
   status?: string;
   created_at?: string;
+  scheduled_date?: string | null;
+  expiry_date?: string | null;
+  read_count?: number;
+  delivered_count?: number;
+  read_rate?: number;
+  readers?: Array<{ id: number; name: string; email: string; read_at: string }>;
+  emailSent?: boolean;
 };
 
 export type SongItem = {
@@ -46,7 +53,10 @@ export type AdminFinanceData = {
 
 export function MobileUsersView({ token }: { token: string | null }) {
   const [users, setUsers] = useState<Array<{ id: number; name: string; email: string; status: string; roles: string[] }>>([]);
+  const [stats, setStats] = useState<Record<string, number>>({});
+  const [roles, setRoles] = useState<Array<{ id: number; displayName: string }>>([]);
   const [query, setQuery] = useState("");
+  const [roleFilter, setRoleFilter] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -62,14 +72,15 @@ export function MobileUsersView({ token }: { token: string | null }) {
         if (!response.ok) throw new Error(result?.message || `Unable to load users (${response.status}).`);
         return result;
       })
-      .then((result) => { if (active) setUsers(result?.users ?? []); })
+      .then((result) => { if (active) { setUsers(result?.users ?? []); setStats(result?.stats ?? {}); setRoles(result?.roles ?? []); } })
       .catch((reason: unknown) => {
         if (active) setError(reason instanceof Error ? reason.message : "Unable to load users.");
       })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [token]);
-  const visible = users.filter((user) => `${user.name} ${user.email} ${user.roles.join(" ")}`.toLowerCase().includes(query.trim().toLowerCase()));
+  const visible = users.filter((user) => (!roleFilter || user.roles.includes(roleFilter)) && `${user.name} ${user.email} ${user.roles.join(" ")}`.toLowerCase().includes(query.trim().toLowerCase()));
+  const statCards = [["total", "Total users"], ["active", "Active"], ["inactive", "Inactive"], ["male", "Male"], ["female", "Female"], ["permanent", "Permanent"]] as const;
   return <div className="space-y-4"><div className="flex items-center justify-between"><div><h2 className="text-base font-bold text-slate-900">User Management</h2><p className="mt-1 text-xs text-slate-500">Review member accounts and assigned roles.</p></div><span className="rounded-full bg-blue-50 px-2.5 py-1 text-[11px] font-bold text-blue-700">{users.length} users</span></div><MobileSearch label="Search users" value={query} onChange={setQuery} />{error ? <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{error}</div> : loading ? <p className="text-center text-sm text-slate-500">Loading users…</p> : <div className="grid gap-2">{visible.map((user) => <article key={user.id} className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm"><div className="flex items-start justify-between gap-2"><div className="min-w-0"><b className="block truncate text-sm text-slate-900">{user.name}</b><p className="mt-0.5 truncate text-xs text-slate-500">{user.email}</p></div><span className={`rounded-full px-2 py-1 text-[10px] font-bold capitalize ${user.status === "active" ? "bg-emerald-100 text-emerald-700" : user.status === "pending" ? "bg-amber-100 text-amber-700" : "bg-slate-100 text-slate-600"}`}>{user.status}</span></div><div className="mt-2 flex flex-wrap gap-1">{user.roles.map((role) => <span key={role} className="rounded-full bg-blue-50 px-2 py-1 text-[10px] font-semibold text-blue-700">{role}</span>)}</div></article>)}{!visible.length ? <p className="rounded-2xl border border-dashed border-slate-200 py-8 text-center text-sm text-slate-500">No users found.</p> : null}</div>}</div>;
 }
 
@@ -198,26 +209,58 @@ export function MobileAnnouncementsView({
   items,
   busy,
   onCreate,
+  onAction,
+  onUpdate,
+  token,
 }: {
   canCreate: boolean;
   items: AnnouncementItem[];
   busy: boolean;
-  onCreate: (data: { title: string; content: string; priority: "normal" | "high" | "urgent" }) => Promise<boolean>;
+  onCreate: (data: { title: string; content: string; priority: "normal" | "high" | "urgent"; status: "active" | "scheduled" | "draft"; scheduledDate?: string; expiryDate?: string; targetType: "all" | "roles" | "users" | "filters"; targetRoles: number[]; targetUsers: number[]; targetAudience?: string }) => Promise<boolean>;
+  onAction: (id: number, action: "publish" | "unpublish" | "email" | "delete") => Promise<boolean>;
+  onUpdate: (id: number, data: { title: string; content: string; priority: "normal" | "high" | "urgent"; status: "active" | "scheduled" | "draft"; scheduledDate?: string; expiryDate?: string }) => Promise<boolean>;
+  token: string | null;
 }) {
   const [title, setTitle] = useState("");
   const [query, setQuery] = useState("");
-  const visibleItems = items.filter((item) => [item.title, item.content].some((text) => text.toLowerCase().includes(query.trim().toLowerCase())));
   const [content, setContent] = useState("");
   const [priority, setPriority] = useState<"normal" | "high" | "urgent">("normal");
+  const [status, setStatus] = useState<"active" | "scheduled" | "draft">("active");
+  const [scheduledDate, setScheduledDate] = useState("");
+  const [expiryDate, setExpiryDate] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [targetType, setTargetType] = useState<"all" | "roles" | "users" | "filters">("all");
+  const [roles, setRoles] = useState<Array<{ id: number; displayName: string }>>([]);
+  const [users, setUsers] = useState<Array<{ id: number; name: string; email: string; status?: string }>>([]);
+  const [targetRoles, setTargetRoles] = useState<number[]>([]);
+  const [targetUsers, setTargetUsers] = useState<number[]>([]);
+  const [filterStatus, setFilterStatus] = useState("active");
+  const [recipientSearch, setRecipientSearch] = useState("");
+  useEffect(() => {
+    if (!token || !canCreate) return;
+    fetch("/api/mobile/admin/announcements", { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" }).then((response) => response.json()).then((data) => { setRoles(data.roles ?? []); setUsers(data.users ?? []); }).catch(() => undefined);
+  }, [canCreate, token]);
   const [open, setOpen] = useState(false);
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const visibleItems = items.filter((item) => [item.title, item.content].some((text) => text.toLowerCase().includes(query.trim().toLowerCase())) && (statusFilter === "all" || item.status === statusFilter));
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const ok = await onCreate({ title: title.trim(), content: content.trim(), priority });
+    const resolvedUsers = targetType === "filters" ? users.filter((user) => !user.status || user.status === filterStatus).map((user) => user.id) : targetUsers;
+    const payload = { title: title.trim(), content: content.trim(), priority, status, scheduledDate: scheduledDate || undefined, expiryDate: expiryDate || undefined };
+    const ok = editingId ? await onUpdate(editingId, payload) : await onCreate({ ...payload, targetType, targetRoles, targetUsers: resolvedUsers, targetAudience: targetType === "filters" ? `Account status: ${filterStatus}` : undefined });
     if (ok) {
       setTitle("");
       setContent("");
       setPriority("normal");
+      setStatus("active");
+      setScheduledDate("");
+      setExpiryDate("");
+      setTargetType("all");
+      setTargetRoles([]);
+      setTargetUsers([]);
+      setRecipientSearch("");
+      setEditingId(null);
       setOpen(false);
     }
   }
@@ -232,7 +275,7 @@ export function MobileAnnouncementsView({
             className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3 py-2 text-xs font-bold text-white"
           >
             <Plus className="size-3.5" />
-            {open ? "Close form" : "Publish announcement"}
+            {open ? "Close form" : "Compose"}
           </button>
           {open ? (
             <form onSubmit={submit} className="mt-3 grid gap-3 rounded-2xl border border-blue-100 bg-slate-50 p-4">
@@ -246,6 +289,13 @@ export function MobileAnnouncementsView({
                   className="rounded-xl border border-slate-200 bg-white p-2.5 text-sm"
                 />
               </label>
+              <label className="grid gap-1 text-xs font-semibold">
+                To
+                <select value={targetType} onChange={(event) => setTargetType(event.target.value as typeof targetType)} className="rounded-xl border border-slate-200 bg-white p-2.5 text-sm"><option value="all">All Users</option><option value="roles">Select Roles</option><option value="users">Select Users</option><option value="filters">Filter Users</option></select>
+              </label>
+              {targetType === "roles" ? <div className="grid gap-2"><span className="text-xs font-semibold">Select roles</span><input value={recipientSearch} onChange={(event) => setRecipientSearch(event.target.value)} placeholder="Search roles..." className="rounded-xl border border-slate-200 bg-white p-2.5 text-sm" /><div className="max-h-36 overflow-y-auto rounded-xl border border-slate-200 bg-white">{roles.filter((role) => role.displayName.toLowerCase().includes(recipientSearch.toLowerCase())).map((role) => <label key={role.id} className="flex items-center gap-2 border-b border-slate-100 px-3 py-2 text-sm last:border-0"><input type="checkbox" checked={targetRoles.includes(role.id)} onChange={() => setTargetRoles((current) => current.includes(role.id) ? current.filter((id) => id !== role.id) : [...current, role.id])} />{role.displayName}</label>)}</div></div> : null}
+              {targetType === "users" ? <div className="grid gap-2"><span className="text-xs font-semibold">Select users</span><input value={recipientSearch} onChange={(event) => setRecipientSearch(event.target.value)} placeholder="Search users..." className="rounded-xl border border-slate-200 bg-white p-2.5 text-sm" /><div className="max-h-44 overflow-y-auto rounded-xl border border-slate-200 bg-white">{users.filter((user) => `${user.name} ${user.email}`.toLowerCase().includes(recipientSearch.toLowerCase())).map((user) => <label key={user.id} className="flex items-center gap-2 border-b border-slate-100 px-3 py-2 text-sm last:border-0"><input type="checkbox" checked={targetUsers.includes(user.id)} onChange={() => setTargetUsers((current) => current.includes(user.id) ? current.filter((id) => id !== user.id) : [...current, user.id])} /><span><b className="block">{user.name}</b><small className="text-slate-500">{user.email}</small></span></label>)}</div></div> : null}
+              {targetType === "filters" ? <label className="grid gap-1 text-xs font-semibold">Filter by account status<select value={filterStatus} onChange={(event) => setFilterStatus(event.target.value)} className="rounded-xl border border-slate-200 bg-white p-2.5 text-sm"><option value="active">Active users</option><option value="pending">Pending users</option><option value="inactive">Inactive users</option></select></label> : null}
               <label className="grid gap-1 text-xs font-semibold">
                 Priority
                 <select
@@ -268,6 +318,7 @@ export function MobileAnnouncementsView({
                   className="min-h-24 rounded-xl border border-slate-200 bg-white p-2.5 text-sm"
                 />
               </label>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3"><label className="grid gap-1 text-xs font-semibold">Status<select value={status} onChange={(event) => setStatus(event.target.value as typeof status)} className="rounded-xl border border-slate-200 bg-white p-2.5 text-sm"><option value="active">Active</option><option value="scheduled">Scheduled</option><option value="draft">Draft</option></select></label><label className="grid gap-1 text-xs font-semibold">Schedule date<input type="date" value={scheduledDate} onChange={(event) => setScheduledDate(event.target.value)} className="rounded-xl border border-slate-200 bg-white p-2.5 text-sm" /></label><label className="grid gap-1 text-xs font-semibold">Expiry date<input type="date" value={expiryDate} onChange={(event) => setExpiryDate(event.target.value)} className="rounded-xl border border-slate-200 bg-white p-2.5 text-sm" /></label></div>
               <button disabled={busy} className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 py-2.5 text-sm font-bold text-white disabled:opacity-60">
                 {busy ? <LoaderCircle className="size-4 animate-spin" /> : null}
                 Publish
@@ -278,7 +329,7 @@ export function MobileAnnouncementsView({
       ) : null}
 
       <div className="grid gap-3">
-        <MobileSearch label="Search announcements" value={query} onChange={setQuery} />
+        <div className="grid grid-cols-[1fr_auto] gap-2"><MobileSearch label="Search announcements" value={query} onChange={setQuery} /><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} className="rounded-xl border border-slate-200 bg-white px-2 text-xs font-semibold text-slate-600"><option value="all">All status</option><option value="active">Active</option><option value="scheduled">Scheduled</option><option value="draft">Draft</option><option value="archived">Archived</option></select></div>
         {query && !visibleItems.length ? <p role="status">No matching announcements.</p> : null}
         {visibleItems.map((item) => (
           <article key={item.id} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
@@ -289,6 +340,8 @@ export function MobileAnnouncementsView({
               </span>
             </div>
             <p className="mt-2 whitespace-pre-wrap text-sm leading-5 text-slate-700">{item.content}</p>
+            <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px] text-slate-500"><span className="rounded-full bg-slate-100 px-2 py-1 capitalize">{item.status}</span>{item.delivered_count !== undefined ? <span>{item.delivered_count} delivered</span> : null}{item.read_count !== undefined ? <span>{item.read_count} read</span> : null}{item.read_rate !== undefined ? <span>{item.read_rate}% rate</span> : null}{item.scheduled_date ? <span>Scheduled {new Date(item.scheduled_date).toLocaleDateString()}</span> : null}</div>
+            {canCreate ? <div className="mt-3 flex flex-wrap gap-2"><button type="button" title="Edit" aria-label="Edit" onClick={() => { setEditingId(item.id); setTitle(item.title); setContent(item.content); setPriority((item.priority as typeof priority) || "normal"); setStatus((item.status as typeof status) || "draft"); setOpen(true); }} className="grid size-8 place-items-center rounded-lg border border-slate-200 text-slate-700"><Pencil className="size-4" /></button><button type="button" title={item.status === "active" ? "Unpublish" : "Publish"} aria-label={item.status === "active" ? "Unpublish" : "Publish"} onClick={() => void onAction(item.id, item.status === "active" ? "unpublish" : "publish")} className="grid size-8 place-items-center rounded-lg border border-blue-100 text-blue-700">{item.status === "active" ? <XCircle className="size-4" /> : <CheckCircle2 className="size-4" />}</button>{item.status === "active" && !item.emailSent ? <button type="button" title="Send email" aria-label="Send email" onClick={() => void onAction(item.id, "email")} className="grid size-8 place-items-center rounded-lg border border-emerald-100 text-emerald-700"><Mail className="size-4" /></button> : null}<button type="button" title="Delete" aria-label="Delete" onClick={() => void onAction(item.id, "delete")} className="grid size-8 place-items-center rounded-lg border border-rose-100 text-rose-700"><Trash2 className="size-4" /></button></div> : null}
           </article>
         ))}
         {!query && !items.length ? (

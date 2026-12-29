@@ -575,7 +575,7 @@ export function MobileAppClient() {
     }
   }
 
-  async function createAnnouncement(data: { title: string; content: string; priority: "normal" | "high" | "urgent" }) {
+  async function createAnnouncement(data: { title: string; content: string; priority: "normal" | "high" | "urgent"; status: "active" | "scheduled" | "draft"; scheduledDate?: string; expiryDate?: string; targetType: "all" | "roles" | "users" | "filters"; targetRoles: number[]; targetUsers: number[]; targetAudience?: string }) {
     setFeatureBusy(true);
     setError("");
     try {
@@ -847,6 +847,33 @@ export function MobileAppClient() {
     }
   }
 
+  async function announcementAction(id: number, action: "publish" | "unpublish" | "email" | "delete") {
+    setFeatureBusy(true);
+    setError("");
+    try {
+      await request(action === "delete" ? `/api/mobile/admin/announcements?id=${id}` : "/api/mobile/admin/announcements", action === "delete" ? { method: "DELETE" } : { method: "PATCH", body: JSON.stringify({ id, action }) });
+      const data = await request("/api/mobile/admin/announcements");
+      setAnnouncements(data.items ?? []);
+      return true;
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Unable to update announcement.");
+      return false;
+    } finally {
+      setFeatureBusy(false);
+    }
+  }
+
+  async function updateAnnouncement(id: number, data: { title: string; content: string; priority: "normal" | "high" | "urgent"; status: "active" | "scheduled" | "draft"; scheduledDate?: string; expiryDate?: string }) {
+    setFeatureBusy(true);
+    try {
+      await request("/api/mobile/admin/announcements", { method: "PATCH", body: JSON.stringify({ id, ...data }) });
+      const refreshed = await request("/api/mobile/admin/announcements");
+      setAnnouncements(refreshed.items ?? []);
+      return true;
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Unable to edit announcement."); return false; }
+    finally { setFeatureBusy(false); }
+  }
+
   async function disablePush() {
     setPushBusy(true);
     setError("");
@@ -1110,6 +1137,9 @@ export function MobileAppClient() {
               items={announcements}
               busy={featureBusy}
               onCreate={createAnnouncement}
+              onAction={announcementAction}
+              onUpdate={updateAnnouncement}
+              token={token}
             />
           ) : null}
 
