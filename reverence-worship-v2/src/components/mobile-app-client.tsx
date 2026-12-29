@@ -1674,7 +1674,6 @@ function PushPermissionPrompt({ busy, onEnable, onClose }: { busy: boolean; onEn
         <button type="button" disabled={busy} onClick={() => void onEnable()} className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 py-3 text-sm font-bold text-white disabled:opacity-60">
           {busy ? <LoaderCircle className="size-4 animate-spin" /> : <Bell className="size-4" />} Enable notifications
         </button>
-        <button type="button" disabled={busy} onClick={onClose} className="mt-2 w-full py-2 text-sm font-semibold text-slate-500 disabled:opacity-60">Not now</button>
       </section>
     </div>
   );

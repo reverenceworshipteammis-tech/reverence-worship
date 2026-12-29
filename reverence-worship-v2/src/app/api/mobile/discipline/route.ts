@@ -17,6 +17,7 @@ const attendanceSchema = z.object({
     on_time: z.boolean().optional(),
     communicated: z.boolean().optional(),
     late_minutes: z.number().int().min(0).max(1440).optional(),
+    discipline_points: z.number().int().min(-1000).max(1000).optional(),
     notes: z.string().trim().max(1000).optional(),
   })).min(1),
 });
@@ -126,7 +127,7 @@ export async function POST(request: Request) {
       await prisma.$transaction([
         prisma.attendanceSession.upsert({ where: { sessionDate_sessionType: { sessionDate: date, sessionType: data.session_type } }, update: { isCompleted: complete, completedAt: complete ? new Date() : null, completedBy: complete ? user.id : null }, create: { sessionDate: date, sessionType: data.session_type, isCompleted: complete, completedAt: complete ? new Date() : null, completedBy: complete ? user.id : null } }),
         prisma.attendanceRecord.deleteMany({ where: { sessionDate: date, sessionType: data.session_type } }),
-        prisma.attendanceRecord.createMany({ data: data.records.map((record) => ({ userId: record.user_id, sessionDate: date, sessionType: data.session_type, status: record.status === "late" ? "present" : record.status, onTime: record.status === "late" ? false : Boolean(record.on_time), communicated: Boolean(record.communicated), lateMinutes: record.late_minutes ?? 0, notes: record.notes || null, markedBy: user.id })) }),
+        prisma.attendanceRecord.createMany({ data: data.records.map((record) => ({ userId: record.user_id, sessionDate: date, sessionType: data.session_type, status: record.status === "late" ? "present" : record.status, onTime: record.status === "late" ? false : Boolean(record.on_time), communicated: Boolean(record.communicated), disciplinePoints: record.discipline_points ?? 0, lateMinutes: record.late_minutes ?? 0, notes: record.notes || null, markedBy: user.id })) }),
       ]);
       return NextResponse.json({ ok: true, message: complete ? "Attendance session completed." : "Attendance session saved." });
     }

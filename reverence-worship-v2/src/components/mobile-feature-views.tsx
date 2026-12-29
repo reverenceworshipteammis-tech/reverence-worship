@@ -3,7 +3,7 @@
 import { MobilePlaylists } from "./mobile-playlists";
 import { MobileSearch } from "./mobile-search";
 import { useState } from "react";
-import { Bell, ChevronRight, ClipboardList, ExternalLink, FileText, Gavel, HandCoins, ListMusic, LoaderCircle, Music, Plus, ShieldCheck } from "lucide-react";
+import { BarChart3, Bell, ChevronRight, ClipboardList, ExternalLink, FileText, Gavel, HandCoins, ListMusic, LoaderCircle, Music, Plus, Receipt, ShieldCheck } from "lucide-react";
 import type { mobileVisibleFeatures } from "@/lib/mobile-access";
 
 export type AdminDashboardSummary = {
@@ -40,6 +40,8 @@ export type MemberFinanceData = {
 export type AdminFinanceData = {
   payments: Array<{ id: number; member: string; amount: number; date: string; method: string; year: number }>;
   events: Array<{ id: number; title: string; description: string | null; goal_amount: number; suggested_amount: number; start_date: string; end_date: string | null }>;
+  contributions: Array<{ id: number; member: string; annual_amount: number; status: string; year: number }>;
+  expenses: Array<{ id: number; category: string | null; description: string | null; amount: number; date: string | null; status: string; year: number }>;
 };
 
 type Features = ReturnType<typeof mobileVisibleFeatures>;
@@ -396,7 +398,7 @@ export function MobileMusicView({
   );
 }
 
-export function MobileFinanceView({
+function MobileFinanceLegacy({
   showAdminFinance,
   memberFinance,
   adminFinance,
@@ -483,3 +485,29 @@ export function MobileFinanceView({
     </div>
   );
 }
+
+export function MobileFinanceView({ showAdminFinance, memberFinance, adminFinance }: { showAdminFinance: boolean; memberFinance: MemberFinanceData | null; adminFinance: AdminFinanceData | null }) {
+  const [section, setSection] = useState<"overview" | "contributions" | "payments" | "events" | "expenses">("overview");
+  const money = (value: number) => `${value.toLocaleString()} RWF`;
+  const tabs = ["overview", ...(showAdminFinance ? ["contributions"] : []), "payments", ...(showAdminFinance ? ["events", "expenses"] : [])] as Array<"overview" | "contributions" | "payments" | "events" | "expenses">;
+  const labels: Record<typeof tabs[number], string> = { overview: "Overview", contributions: "Contrib.", payments: "Payments", events: "Events", expenses: "Expenses" };
+  const payments = adminFinance?.payments ?? [];
+  const expenses = adminFinance?.expenses ?? [];
+  return <div className="space-y-4">
+    {showAdminFinance ? <a href="/admin/finance" className="flex items-center justify-between rounded-2xl border border-blue-100 bg-blue-50 px-3.5 py-3 text-xs font-bold text-blue-800"><span>Open full finance management</span><ExternalLink className="size-4" /></a> : null}
+    <div role="tablist" aria-label="Finance sections" className="flex gap-1 overflow-x-auto rounded-2xl border border-slate-200 bg-white p-1 shadow-sm">{tabs.map((tab) => <button key={tab} type="button" role="tab" aria-selected={section === tab} onClick={() => setSection(tab)} className={`min-h-10 shrink-0 rounded-xl px-3 text-[11px] font-bold ${section === tab ? "bg-blue-700 text-white" : "text-slate-600"}`}>{labels[tab]}</button>)}</div>
+    {section === "overview" ? <>
+      {showAdminFinance && adminFinance ? <div className="grid grid-cols-2 gap-2.5"><FinanceMetric label="Payments received" value={money(payments.reduce((sum, item) => sum + item.amount, 0))} tone="emerald" /><FinanceMetric label="Expenses" value={money(expenses.reduce((sum, item) => sum + item.amount, 0))} tone="rose" /><FinanceMetric label="Active events" value={String(adminFinance.events.length)} tone="blue" /><FinanceMetric label="Contributions" value={String(adminFinance.contributions.length)} tone="amber" /></div> : null}
+      {showAdminFinance && adminFinance ? <FinanceList title="Recent Payments">{payments.slice(0, 8).map((item) => <FinanceRow key={item.id} title={item.member} meta={`${item.date} · ${item.method}`} amount={money(item.amount)} />)}</FinanceList> : null}
+      {memberFinance ? <FinanceList title="My Annual Contributions">{memberFinance.contributions.map((item) => <FinanceRow key={item.id} title={`Year ${item.year}`} meta={item.status} amount={money(item.annual_amount)} />)}</FinanceList> : null}
+    </> : null}
+    {section === "contributions" && adminFinance ? <FinanceList title="Member Contributions">{adminFinance.contributions.map((item) => <FinanceRow key={item.id} title={item.member} meta={`${item.year} · ${item.status}`} amount={money(item.annual_amount)} />)}</FinanceList> : null}
+    {section === "payments" ? <>{showAdminFinance && adminFinance ? <FinanceList title="All Completed Payments">{payments.map((item) => <FinanceRow key={item.id} title={item.member} meta={`${item.date} · ${item.method}`} amount={money(item.amount)} />)}</FinanceList> : null}{memberFinance ? <FinanceList title="My Recent Payments">{[...memberFinance.payments, ...memberFinance.event_payments].map((item) => <FinanceRow key={item.id} title={item.title} meta={`${item.date ?? ""} · ${item.method}`} amount={money(item.amount)} />)}</FinanceList> : null}</> : null}
+    {section === "events" && adminFinance ? <FinanceList title="Active Contribution Events">{adminFinance.events.map((item) => <article key={item.id} className="rounded-xl border border-slate-100 p-3"><b className="text-sm">{item.title}</b>{item.description ? <p className="mt-1 text-xs text-slate-600">{item.description}</p> : null}<p className="mt-2 text-xs font-semibold text-blue-700">Goal: {money(item.goal_amount)} · Suggested: {money(item.suggested_amount)}</p></article>)}</FinanceList> : null}
+    {section === "expenses" && adminFinance ? <FinanceList title="Expenses">{expenses.map((item) => <FinanceRow key={item.id} title={item.category || "Expense"} meta={`${item.date || "No date"} · ${item.status}`} amount={money(item.amount)} tone="rose" />)}</FinanceList> : null}
+  </div>;
+}
+
+function FinanceMetric({ label, value, tone }: { label: string; value: string; tone: "blue" | "emerald" | "rose" | "amber" }) { const colors = { blue: "bg-blue-50 text-blue-700", emerald: "bg-emerald-50 text-emerald-700", rose: "bg-rose-50 text-rose-700", amber: "bg-amber-50 text-amber-700" }; return <div className={`rounded-2xl p-3 ${colors[tone]}`}><p className="text-[10px] font-semibold uppercase tracking-wide opacity-80">{label}</p><p className="mt-1 text-sm font-extrabold tabular-nums">{value}</p></div>; }
+function FinanceList({ title, children }: { title: string; children: React.ReactNode }) { return <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><h2 className="text-sm font-bold text-slate-900">{title}</h2><div className="mt-2.5 grid gap-2">{children}</div></section>; }
+function FinanceRow({ title, meta, amount, tone = "emerald" }: { title: string; meta: string; amount: string; tone?: "emerald" | "rose" }) { return <article className="flex items-center justify-between gap-2 border-t border-slate-100 pt-3"><div><b className="block text-xs text-slate-900">{title}</b><span className="text-[11px] text-slate-500">{meta}</span></div><b className={`text-sm tabular-nums ${tone === "rose" ? "text-rose-700" : "text-emerald-700"}`}>{amount}</b></article>; }
