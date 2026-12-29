@@ -54,21 +54,31 @@ export async function GET(request: Request) {
       const limit = pageSize(request);
       const cursor = cursorId(request);
       const query = new URL(request.url).searchParams.get("q")?.trim().slice(0, 300);
+      const songId = Number(new URL(request.url).searchParams.get("id"));
+      if (Number.isInteger(songId) && songId > 0) {
+        const item = await withDatabaseRetry(() => prisma.song.findFirst({
+          where: { id: songId, isArchived: false },
+          select: { id: true, title: true, artist: true, tempo: true, youtubeLink: true, lyrics: true },
+        }));
+        if (!item) return NextResponse.json({ message: "Song not found." }, { status: 404 });
+        return NextResponse.json({ item: { id: item.id, title: item.title, artist: item.artist, tempo: item.tempo, youtube_url: item.youtubeLink, lyrics: item.lyrics } }, { headers: { "Cache-Control": "no-store" } });
+      }
       const results = await withDatabaseRetry(() => prisma.song.findMany({
         where: {
           isArchived: false,
           OR: query ? [
             { title: { contains: query, mode: "insensitive" } },
             { artist: { contains: query, mode: "insensitive" } },
+            { lyrics: { contains: query, mode: "insensitive" } },
           ] : undefined,
         },
         orderBy: [{ title: "asc" }, { id: "asc" }],
         take: limit + 1,
         ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-        select: { id: true, title: true, artist: true, tempo: true, youtubeLink: true },
+        select: { id: true, title: true, artist: true, tempo: true, youtubeLink: true, lyrics: true },
       }));
       const songs = results.slice(0, limit);
-      return NextResponse.json({ next_cursor: results.length > limit ? songs.at(-1)?.id ?? null : null, items: songs.map((song) => ({ id: song.id, title: song.title, artist: song.artist, tempo: song.tempo, youtube_url: song.youtubeLink })) }, { headers: { "Cache-Control": "no-store" } });
+      return NextResponse.json({ next_cursor: results.length > limit ? songs.at(-1)?.id ?? null : null, items: songs.map((song) => ({ id: song.id, title: song.title, artist: song.artist, tempo: song.tempo, youtube_url: song.youtubeLink, lyrics: song.lyrics })) }, { headers: { "Cache-Control": "no-store" } });
     }
 
     if (feature === "contributions") {

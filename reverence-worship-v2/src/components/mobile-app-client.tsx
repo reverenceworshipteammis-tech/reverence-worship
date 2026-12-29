@@ -595,7 +595,7 @@ export function MobileAppClient() {
   }
 
   useEffect(() => {
-    if (!token || tab !== "music" || !(features.musicDpt || features.playlists)) return;
+    if (!token || tab !== "music" || !(features.musicDpt || features.playlists || features.managePlaylists)) return;
     const controller = new AbortController();
     const params = new URLSearchParams({ q: catalog.query.trim(), limit: "30" });
     if (catalog.cursor) params.set("cursor", String(catalog.cursor));
@@ -617,7 +617,7 @@ export function MobileAppClient() {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [tab, catalog, token, features.musicDpt, features.playlists, request]);
+  }, [tab, catalog, token, features.musicDpt, features.playlists, features.managePlaylists, request]);
 
   async function createSong(data: { title: string; artist?: string; tempo?: number | null }) {
     setFeatureBusy(true);
@@ -627,12 +627,13 @@ export function MobileAppClient() {
         method: "POST",
         body: JSON.stringify(data),
       });
-      if (result.item) findSongs(data.title);
-      await refreshAdminSummary();
-      return true;
+      if (!result.item) throw new Error("Unable to add song.");
+      findSongs(data.title);
+      void refreshAdminSummary();
+      return result.item as SongItem;
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Unable to add song.");
-      return false;
+      return null;
     } finally {
       setFeatureBusy(false);
     }
@@ -758,7 +759,7 @@ export function MobileAppClient() {
     if ((type.includes("expense") || type.includes("finance") || link.includes("/admin/finance") || link.includes("/admin/contributions")) && (features.financeDpt || features.contributions)) {
       return "finance";
     }
-    if (link.includes("/admin/music") && (features.playlists || features.musicDpt)) return "music";
+    if (link.includes("/admin/music") && (features.playlists || features.musicDpt || features.managePlaylists)) return "music";
     if (link.includes("/admin/community")) return "community";
     if (features.hasAdminWorkspace && (type === "pending_user" || type === "task")) return "workspace";
     return null;
@@ -990,7 +991,7 @@ export function MobileAppClient() {
     performance: { title: "My Performance", subtitle: "Attendance, communication, discipline, and contribution." },
     workspace: { title: "Role Workspace", subtitle: "Tools and modules available for your role." },
     announcements: { title: "Announcements", subtitle: "Ministry updates and team notices." },
-    music: { title: "Music", subtitle: "Browse worship playlists and songs." },
+    music: { title: "Music", subtitle: "" },
     finance: { title: features.financeDpt ? "Finance" : "My Contributions", subtitle: features.financeDpt ? "Contributions and payment records." : "" },
     forms: { title: features.intercessionDpt ? "Intercession & Spiritual Action Plans" : "Forms", subtitle: features.intercessionDpt ? "Forms, submissions, and spiritual action plans." : "Active spiritual forms and commitments." },
     users: { title: "User Management", subtitle: "Review member accounts and assigned roles." },
@@ -1143,6 +1144,9 @@ export function MobileAppClient() {
             <MobileMusicView
               request={request}
               canManageSongs={features.manageSongs}
+              canManagePlaylists={features.managePlaylists}
+              canDeletePlaylists={features.deletePlaylists}
+              musicEndpoint={features.musicDpt ? "/api/mobile/admin/music" : "/api/mobile/member?feature=music"}
               songs={songs}
               query={catalog.query}
               onSearch={findSongs}
@@ -1352,7 +1356,7 @@ function HomeView({
 }) {
   const quickActions = [
     features.forms ? { icon: <FileText />, label: "Forms", click: () => onNavigate("forms") } : null,
-    features.playlists || features.musicDpt
+    features.playlists || features.musicDpt || features.managePlaylists
       ? { icon: <Music />, label: "Music", click: () => onNavigate("music") }
       : null,
     features.permission
@@ -1760,7 +1764,7 @@ function MobileMenu({
     ...(features.bible ? [{ label: "Bible", icon: <BookOpen />, tab: "bible" as const }] : []),
     { label: "Chats", icon: <MessageCircle />, tab: "community" },
     ...(features.intercessionDpt || features.forms ? [{ label: features.intercessionDpt ? "Intercession & Action Plans" : "Forms", icon: <FileText />, tab: "forms" as const }] : []),
-    ...(features.playlists || features.musicDpt
+    ...(features.playlists || features.musicDpt || features.managePlaylists
       ? [{ label: "Music", icon: <Music />, tab: "music" as const }]
       : []),
     ...(features.contributions || features.financeDpt
