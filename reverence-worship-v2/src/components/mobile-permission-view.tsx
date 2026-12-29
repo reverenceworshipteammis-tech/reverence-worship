@@ -1,8 +1,8 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { CalendarDays, UserCheck, CheckCircle2, Edit3, LoaderCircle, Plus, Search, Trash2, X, XCircle } from "lucide-react";
-import { kigaliDateKey } from "@/lib/calendar-date";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Clock3, Send, CalendarDays, UserCheck, CheckCircle2, Edit3, LoaderCircle, Plus, Search, Trash2, X, XCircle } from "lucide-react";
+import { addCalendarDays, kigaliDateKey } from "@/lib/calendar-date";
 import type { MobilePermissionCapabilities } from "@/lib/mobile-access";
 
 export type PermissionMemberOption = {
@@ -39,11 +39,19 @@ type Props = {
   onSave: (
     data: { user_id?: number; type: string; start_date: string; end_date: string; reason: string },
     id?: number,
-  ) => Promise<boolean>;
+  ) => Promise<string | undefined>;
   onApprove: (id: number) => Promise<void>;
   onReject: (id: number, reason: string) => Promise<boolean>;
   onDelete: (id: number) => Promise<void>;
 };
+
+const dateHints = { Today: "Uyu munsi", Tomorrow: "Ejo", Custom: "Hitamo ikindi gihe" };
+
+function friendlyDate(value: string) {
+  return new Intl.DateTimeFormat("en-GB", {
+    day: "numeric", month: "short", year: "numeric", timeZone: "UTC",
+  }).format(new Date(value));
+}
 
 export function MobilePermissionView({
   currentUserId,
@@ -69,6 +77,49 @@ export function MobilePermissionView({
   const [startDate, setStartDate] = useState(() => kigaliDateKey());
   const [endDate, setEndDate] = useState(() => kigaliDateKey());
   const [reason, setReason] = useState("");
+  const [preset, setPreset] = useState<"Today" | "Tomorrow" | "Custom">("Today");
+  const [success, setSuccess] = useState<{ en: string; rw: string } | null>(null);
+  const sheet = useRef<HTMLDialogElement>(null);
+  const duration = startDate && endDate && endDate >= startDate
+    ? (Date.parse(endDate) - Date.parse(startDate)) / 86400000 + 1 : 0;
+  const canSave = duration > 0 && reason.trim() && reason.length <= 2000 && (!permissions.approve || selectedUser);
+
+  useLayoutEffect(() => {
+    const dialog = sheet.current;
+    if (!formOpen || !dialog) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    dialog.showModal();
+    return () => {
+      dialog.close();
+      document.body.style.overflow = previous;
+    };
+  }, [formOpen, permissions.create]);
+
+  function selectPreset(value: typeof preset) {
+    setPreset(value);
+    setFormError("");
+    if (value === "Custom") return;
+    const date = addCalendarDays(kigaliDateKey(), value === "Tomorrow" ? 1 : 0);
+    setStartDate(date);
+    setEndDate(date);
+  }
+
+  const reasonRef = useRef<HTMLTextAreaElement>(null);
+
+  useLayoutEffect(() => {
+    const field = reasonRef.current;
+    if (!field || CSS.supports("field-sizing", "content")) return;
+    function resize() {
+      if (!field) return;
+      field.style.height = "auto";
+      const borders = field.offsetHeight - field.clientHeight;
+      field.style.height = `${field.scrollHeight + borders}px`;
+    }
+    resize();
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  }, [formOpen, reason]);
   const [formError, setFormError] = useState("");
 
   const [rejectingItem, setRejectingItem] = useState<PermissionRequestItem | null>(null);
@@ -128,14 +179,16 @@ export function MobilePermissionView({
     setSelectedUser(null);
     setUserSearch("");
     setType("General");
-    setStartDate(kigaliDateKey());
-    setEndDate(kigaliDateKey());
+    setSuccess(null);
+    selectPreset("Today");
     setReason("");
     setFormOpen(true);
   }
 
   function openEditForm(item: PermissionRequestItem) {
     setFormError("");
+    setSuccess(null);
+    setPreset("Custom");
     setEditingItem(item);
     if (permissions.approve) {
       const matchedUser = users.find((user) => user.id === item.user_id) ?? {
@@ -154,25 +207,13 @@ export function MobilePermissionView({
     setEndDate(item.end_date);
     setReason(item.reason);
     setFormOpen(true);
-    window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (permissions.approve && !selectedUser) {
-      setFormError("User, dates, and reason are required.");
-      return;
-    }
-    if (!startDate || !endDate || !reason.trim()) {
-      setFormError("User, dates, and reason are required.");
-      return;
-    }
-    if (endDate < startDate) {
-      setFormError("The end date cannot be before the start date.");
-      return;
-    }
+    if (!canSave || busy) return;
     setFormError("");
-    const ok = await onSave(
+    const error = await onSave(
       {
         ...(permissions.approve && selectedUser ? { user_id: selectedUser.id } : {}),
         type,
@@ -182,11 +223,21 @@ export function MobilePermissionView({
       },
       editingItem?.id,
     );
-    if (ok) {
-      setEditingItem(null);
-      setReason("");
-      setFormOpen(false);
+    if (error) {
+      setFormError(error);
+      return;
     }
+    setSuccess(editingItem
+      ? { en: "Request updated.", rw: "Impinduka zabitswe." }
+      : { en: "Request submitted for review.", rw: "Ubusabe bwawe bwoherejwe." });
+    if (permissions.view_all && selectedUser && selectedUser.id !== currentUserId) setScope("all");
+    setSearch("");
+    setStatusFilter("all");
+    setPage(1);
+    setEditingItem(null);
+    setReason("");
+    setFormOpen(false);
+    window.scrollTo({ top: 0, behavior: "instant" });
   }
 
   async function handleRejectSubmit(id: number) {
@@ -216,159 +267,196 @@ export function MobilePermissionView({
             ))}
           </div>
         ) : (
-          <span className="text-xs font-bold uppercase tracking-wide text-slate-900">My Requests</span>
+          <span className="text-base font-bold text-blue-950">My requests</span>
         )}
 
         {permissions.create ? (
           <button
             type="button"
-            onClick={() => (formOpen ? setFormOpen(false) : openNewForm())}
+            onClick={openNewForm}
             className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-blue-600 px-3 py-2 text-xs font-bold text-white shadow-sm hover:bg-blue-500"
           >
-            {formOpen ? <X className="size-3.5" /> : <Plus className="size-3.5" />}
-            {formOpen ? "Close" : "New request"}
+            <Plus className="size-4" />
+            <span>New request<small lang="rw" className="block text-[11px] font-medium text-blue-50">Saba uruhushya</small></span>
           </button>
         ) : null}
       </div>
 
+      {success && (
+        <div role="status" className="flex items-center gap-2 rounded-xl bg-emerald-50 px-3 text-sm text-emerald-800">
+          <CheckCircle2 className="size-5 shrink-0" />
+          <span className="py-2">{success.en}<small lang="rw" className="block text-xs">{success.rw}</small></span>
+          <button aria-label="Dismiss confirmation" className="ml-auto grid size-11 place-items-center" onClick={() => setSuccess(null)}><X className="size-4" /></button>
+        </div>
+      )}
+
       {formOpen && permissions.create ? (
-        <form onSubmit={handleSubmit} className="grid gap-3 rounded-2xl border border-blue-100 bg-slate-50 p-4">
-          <div className="flex items-center justify-between">
-            <b className="text-sm text-slate-900">
-              {editingItem ? "Edit Permission Request" : "New Permission Request"}
-            </b>
-            {editingItem ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setEditingItem(null);
-                  setReason("");
-                  setFormOpen(false);
-                }}
-                className="text-xs font-bold text-blue-700"
-              >
-                Cancel
-              </button>
-            ) : null}
-          </div>
-
-          {permissions.approve ? (
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">User *</label>
-              <div className="relative">
-                <div className="relative">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
-                  <input
-                    value={userSearch}
-                    onChange={(event) => {
-                      setUserSearch(event.target.value);
-                      setSelectedUser(null);
-                    }}
-                    placeholder="Search by name..."
-                    className={`h-10 w-full rounded-xl border bg-white py-2 pl-9 pr-10 text-sm outline-none focus:border-blue-500 ${
-                      !selectedUser && userSearch.length > 0 && userSearch.length < 2
-                        ? "border-red-300"
-                        : "border-slate-200"
-                    }`}
-                    autoComplete="off"
-                  />
-                  {selectedUser ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedUser(null);
-                        setUserSearch("");
-                      }}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                      aria-label="Clear user"
-                    >
-                      <XCircle className="size-4" />
-                    </button>
-                  ) : null}
-                </div>
-
-                {userSearch.trim().length >= 2 && !selectedUser ? (
-                  <div className="absolute z-20 mt-1 max-h-52 w-full overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-lg">
-                    {filteredUsers.length ? (
-                      filteredUsers.map((user) => (
+        <dialog ref={sheet} aria-labelledby="request-title"
+          onCancel={(event) => { event.preventDefault(); if (!busy) setFormOpen(false); }}
+          className="permission-sheet fixed inset-x-0 top-auto bottom-0 mx-auto mb-0 max-h-[95dvh] w-full max-w-md overflow-hidden rounded-t-[28px] bg-white text-slate-900 shadow-2xl backdrop:bg-blue-950/40 backdrop:backdrop-blur-[2px]">
+          <form onSubmit={handleSubmit} className="flex max-h-[95dvh] flex-col">
+            <header className="shrink-0 border-b border-slate-100 bg-linear-to-r from-blue-50 to-white px-5 pt-3 pb-2">
+              <div className="mx-auto mb-1 h-1 w-10 rounded-full bg-slate-300" />
+              <div className="flex items-center justify-between gap-2">
+                <h2 id="request-title" className="text-lg font-bold tracking-tight text-blue-950">
+                  {editingItem ? "Edit permission request" : "New permission request"}
+                  <small lang="rw" className="block text-xs font-medium tracking-normal text-slate-600">
+                    {editingItem ? "Hindura ubusabe" : "Gusaba uruhushya"}
+                  </small>
+                </h2>
+                <button type="button" disabled={busy} aria-label="Close request form" onClick={() => setFormOpen(false)}
+                  className="grid size-11 shrink-0 place-items-center rounded-full text-slate-500 hover:bg-slate-100">
+                  <X className="size-5" />
+                </button>
+              </div>
+            </header>
+            <div inert={busy} className="min-h-0 space-y-4 overflow-y-auto overscroll-contain px-5 py-4">
+              {permissions.approve ? (
+                <div>
+                  <label htmlFor="request-member" className="mb-1 block text-xs font-semibold text-slate-700">Member * <small lang="rw" className="ml-1 text-[11px] font-medium text-slate-600">Umunyamuryango</small></label>
+                  <div className="relative">
+                    <div className="relative">
+                      <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
+                      <input
+                        id="request-member"
+                        value={userSearch}
+                        onChange={(event) => {
+                          setUserSearch(event.target.value);
+                          setSelectedUser(null);
+                        }}
+                        placeholder="Search by name..."
+                        className={`h-10 w-full rounded-xl border bg-white py-2 pl-9 pr-10 text-sm outline-none focus:border-blue-500 ${
+                          !selectedUser && userSearch.length > 0 && userSearch.length < 2
+                            ? "border-red-300"
+                            : "border-slate-200"
+                        }`}
+                        autoComplete="off"
+                      />
+                      {selectedUser ? (
                         <button
-                          key={user.id}
                           type="button"
                           onClick={() => {
-                            setSelectedUser(user);
-                            setUserSearch(user.name);
+                            setSelectedUser(null);
+                            setUserSearch("");
                           }}
-                          className="flex w-full items-center gap-2 border-b border-slate-100 px-3 py-2 text-left transition last:border-0 hover:bg-blue-50"
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                          aria-label="Clear user"
                         >
-                          <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-slate-100 text-xs font-semibold text-slate-600">
-                            {user.name.slice(0, 2).toUpperCase()}
-                          </span>
-                          <span className="min-w-0 flex-1 truncate text-sm font-medium text-slate-800">
-                            {user.name}
-                          </span>
+                          <XCircle className="size-4" />
                         </button>
-                      ))
-                    ) : (
-                      <div className="px-3 py-4 text-center text-xs text-slate-500">
-                        No users found
+                      ) : null}
+                    </div>
+
+                    {userSearch.trim().length >= 2 && !selectedUser ? (
+                      <div className="mt-1 max-h-40 w-full overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-lg">
+                        {filteredUsers.length ? (
+                          filteredUsers.map((user) => (
+                            <button
+                              key={user.id}
+                              aria-label={user.name}
+                              type="button"
+                              onClick={() => {
+                                setSelectedUser(user);
+                                setUserSearch(user.name);
+                              }}
+                              className="flex w-full items-center gap-2 border-b border-slate-100 px-3 py-2 text-left transition last:border-0 hover:bg-blue-50"
+                            >
+                              <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-slate-100 text-xs font-semibold text-slate-600">
+                                {user.name.slice(0, 2).toUpperCase()}
+                              </span>
+                              <span className="min-w-0 flex-1 truncate text-sm font-medium text-slate-800">
+                                {user.name}
+                              </span>
+                            </button>
+                          ))
+                        ) : (
+                          <div className="px-3 py-4 text-center text-xs text-slate-500">
+                            No users found
+                          </div>
+                        )}
                       </div>
-                    )}
+                    ) : null}
                   </div>
-                ) : null}
+                  {!selectedUser && <p className="mt-1 text-xs text-slate-500">Type at least 2 characters to search</p>}
+                </div>
+              ) : null}
+
+              <div>
+                <div role="group" aria-label="Absence dates" className="grid grid-cols-3 gap-1 rounded-2xl bg-slate-100 p-1">
+                  {(["Today", "Tomorrow", "Custom"] as const).map((value) => (
+                    <button key={value} type="button" aria-pressed={preset === value} onClick={() => selectPreset(value)}
+                      className="flex min-h-14 flex-col items-center justify-center gap-0.5 rounded-xl text-xs font-bold text-slate-700 aria-pressed:bg-blue-700 aria-pressed:text-white aria-pressed:shadow-sm">
+                      <span>{value}</span>
+                      <small lang="rw" className="text-[11px] font-medium leading-4">{dateHints[value]}</small>
+                    </button>
+                  ))}
+                </div>
               </div>
-              <p className="mt-1 text-[11px] text-slate-500">Type at least 2 characters to search</p>
+              {preset === "Custom" && (
+                <div className="grid gap-3 min-[375px]:grid-cols-2">
+                  <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-700">
+                    Start date
+                    <small lang="rw" className="text-[11px] font-medium text-slate-600">Itariki yo gutangira</small>
+                    <input type="date" required value={startDate} onChange={(event) => {
+                      const date = event.target.value;
+                      setStartDate(date);
+                      if (date && (!endDate || endDate < date || startDate === endDate)) setEndDate(date);
+                    }} className="w-full rounded-xl border border-slate-200 bg-white px-2 py-2" />
+                  </label>
+                  <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-700">
+                    End date
+                    <small lang="rw" className="text-[11px] font-medium text-slate-600">Itariki yo kurangiza</small>
+                    <input type="date" required min={startDate} value={endDate} onChange={(event) => setEndDate(event.target.value)}
+                      className="w-full rounded-xl border border-slate-200 bg-white px-2 py-2" />
+                  </label>
+                </div>
+              )}
+              <div aria-live="polite" className="flex items-center gap-2 rounded-2xl border border-blue-100 bg-blue-50/70 px-3 py-3 text-xs text-blue-950">
+                <CalendarDays className="size-4 shrink-0 text-blue-700" />
+                {duration ? (
+                  <>
+                    <span className="font-medium">{friendlyDate(startDate)}{duration > 1 && " – " + friendlyDate(endDate)}</span>
+                    <span className="ml-auto flex shrink-0 items-center gap-1 rounded-full bg-white px-2 py-1 font-bold text-blue-700">
+                      <Clock3 className="size-3.5" />
+                      <span className="text-center">
+                        <span>{duration} {duration === 1 ? "day" : "days"}</span>
+                        <small lang="rw" className="block text-[11px] font-medium">{duration === 1 ? "Umunsi 1" : `Iminsi ${duration}`}</small>
+                      </span>
+                    </span>
+                  </>
+                ) : (
+                  <span>{startDate && endDate ? "End date cannot be before start date." : "Choose both dates."}
+                    <small lang="rw" className="block text-[11px]">{startDate && endDate
+                      ? "Itariki yo kurangiza ntishobora kubanziriza iyo gutangira."
+                      : "Hitamo amatariki yombi."}</small>
+                  </span>
+                )}
+              </div>
+              <label className="grid gap-2 text-sm font-semibold text-blue-950">
+                <span>Reason for absence *
+                  <small lang="rw" className="block text-xs font-normal text-slate-600">Sobanura impamvu usaba uruhushya.</small>
+                </span>
+                <textarea required maxLength={2000} ref={reasonRef} value={reason}
+                  onChange={(event) => setReason(event.target.value)}
+                  placeholder="Explain the reason for the absence…"
+                  className="min-h-24 w-full resize-none overflow-hidden rounded-2xl border border-slate-200 bg-white p-3 font-normal leading-6 text-slate-800 outline-none field-sizing-content focus:border-blue-400 focus:ring-2 focus:ring-blue-100" />
+              </label>
             </div>
-          ) : null}
-
-          <input type="hidden" value={type} readOnly />
-
-          <div className="grid grid-cols-1 min-[390px]:grid-cols-2 gap-3">
-            <label className="grid gap-1 text-xs font-semibold text-slate-700">
-              Start Date *
-              <input
-                required
-                type="date"
-                value={startDate}
-                onChange={(event) => setStartDate(event.target.value)}
-                className="rounded-xl border border-slate-200 bg-white p-2.5 text-sm"
-              />
-            </label>
-            <label className="grid gap-1 text-xs font-semibold text-slate-700">
-              End Date *
-              <input
-                required
-                type="date"
-                value={endDate}
-                onChange={(event) => setEndDate(event.target.value)}
-                className="rounded-xl border border-slate-200 bg-white p-2.5 text-sm"
-              />
-            </label>
-          </div>
-
-          <label className="grid gap-1 text-xs font-semibold text-slate-700">
-            Reason *
-            <textarea
-              required
-              minLength={1}
-              value={reason}
-              onChange={(event) => setReason(event.target.value)}
-              placeholder="Provide detailed reason for the request..."
-              className="min-h-24 rounded-xl border border-slate-200 bg-white p-3 text-sm"
-            />
-          </label>
-
-          {formError ? (
-            <p className="rounded-xl bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">{formError}</p>
-          ) : null}
-
-          <button
-            disabled={busy}
-            className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 py-3 text-sm font-bold text-white disabled:opacity-60"
-          >
-            {busy ? <LoaderCircle className="size-4 animate-spin" /> : null}
-            {busy ? "Saving…" : editingItem ? "Update request" : "Submit Request"}
-          </button>
-        </form>
+            <footer className="shrink-0 border-t border-slate-100 bg-white px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+              {formError && <p role="alert" className="mb-2 text-sm text-rose-700">{formError}</p>}
+              <button type="submit" disabled={busy || !canSave}
+                className="flex min-h-14 w-full items-center justify-center gap-2 rounded-2xl bg-blue-700 text-sm font-bold text-white disabled:bg-slate-200 disabled:text-slate-600">
+                {busy ? <LoaderCircle className="size-4 animate-spin" /> : <Send className="size-4" />}
+                <span>{busy ? "Saving…" : editingItem ? "Update request" : "Submit request"}
+                  <small lang="rw" className="block text-xs font-medium">{busy ? "Tegereza…" : editingItem ? "Bika impinduka" : "Ohereza ubusabe"}</small>
+                </span>
+              </button>
+              <button type="button" disabled={busy} onClick={() => setFormOpen(false)} className="mt-1 w-full text-sm font-semibold text-slate-600">
+                Cancel <small lang="rw" className="ml-1 border-l border-slate-300 pl-2 text-xs font-medium">Reka</small>
+              </button>
+            </footer>
+          </form>
+        </dialog>
       ) : null}
 
       <div role="group" aria-label="Request status" className="grid grid-cols-4 rounded-2xl border border-slate-200 bg-white p-1 shadow-xs">

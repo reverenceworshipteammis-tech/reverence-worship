@@ -1,5 +1,6 @@
 "use client";
 
+import { MobileContributions } from "./mobile-contributions";
 import { MobilePlaylists } from "./mobile-playlists";
 import { MobileSearch } from "./mobile-search";
 import { useEffect, useState } from "react";
@@ -36,12 +37,6 @@ export type SongItem = {
   tempo: number | null;
   youtube_url: string | null;
   archived?: boolean;
-};
-
-export type MemberFinanceData = {
-  contributions: Array<{ id: number; year: number; annual_amount: number; status: string; notes: string | null }>;
-  payments: Array<{ id: string; title: string; amount: number; date: string | null; method: string; status: string }>;
-  event_payments: Array<{ id: string; title: string; amount: number; date: string | null; method: string; status: string }>;
 };
 
 export type AdminFinanceData = {
@@ -480,111 +475,52 @@ export function MobileMusicView({
   );
 }
 
-function MobileFinanceLegacy({
+export function MobileFinanceView({
   showAdminFinance,
-  memberFinance,
+  showContributions,
+  request,
   adminFinance,
 }: {
   showAdminFinance: boolean;
-  memberFinance: MemberFinanceData | null;
+  showContributions: boolean;
+  request: React.ComponentProps<typeof MobileContributions>["request"];
   adminFinance: AdminFinanceData | null;
 }) {
+  const [personal, setPersonal] = useState(!showAdminFinance);
   return (
     <div className="space-y-5">
-      {showAdminFinance && adminFinance ? (
-        <>
-          <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-            <h2 className="text-sm font-bold text-slate-900">Active Contribution Events</h2>
-            <div className="mt-2.5 grid gap-2.5">
-              {adminFinance.events.map((event) => (
-                <article key={event.id} className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm">
-                  <b className="text-sm text-slate-900">{event.title}</b>
-                  {event.description ? <p className="mt-1 text-xs text-slate-600">{event.description}</p> : null}
-                  <p className="mt-2 text-xs font-semibold text-blue-700">
-                    Goal: {event.goal_amount.toLocaleString()} RWF · Starts {event.start_date}
-                  </p>
-                </article>
-              ))}
-              {!adminFinance.events.length ? <p className="text-xs text-slate-500">No active contribution events.</p> : null}
-            </div>
-          </section>
-
-          <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-            <h2 className="text-sm font-bold text-slate-900">Recent Completed Payments</h2>
-            <div className="mt-2.5 grid gap-2">
-              {adminFinance.payments.map((payment) => (
-                <article key={payment.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
-                  <div>
-                    <b className="block text-xs text-slate-900">{payment.member}</b>
-                    <span className="text-[11px] text-slate-500">{payment.date} · {payment.method}</span>
-                  </div>
-                  <b className="text-sm font-bold tabular-nums text-emerald-700">{payment.amount.toLocaleString()} RWF</b>
-                </article>
-              ))}
-              {!adminFinance.payments.length ? <p className="text-xs text-slate-500">No completed payments found.</p> : null}
-            </div>
-          </section>
-        </>
+      {showAdminFinance && showContributions ? (
+        <div className="flex gap-1 rounded-xl bg-slate-200 p-1 text-xs font-bold">
+          {["Finance", "My Contributions"].map((label, index) => (
+            <button key={label} aria-pressed={personal === Boolean(index)} onClick={() => setPersonal(Boolean(index))}
+              className="flex-1 rounded-lg text-slate-600 aria-pressed:bg-white aria-pressed:text-blue-700 aria-pressed:shadow-sm">
+              {label}
+            </button>
+          ))}
+        </div>
       ) : null}
-
-      {memberFinance ? (
-        <>
-          <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-            <h2 className="text-sm font-bold text-slate-900">My Annual Contributions</h2>
-            <div className="mt-2.5 grid gap-2">
-              {memberFinance.contributions.map((item) => (
-                <article key={item.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
-                  <div>
-                    <b className="text-sm text-slate-900">Year {item.year}</b>
-                    <p className="text-xs capitalize text-slate-500">{item.status}</p>
-                  </div>
-                  <b className="text-sm font-bold text-blue-700">{item.annual_amount.toLocaleString()} RWF</b>
-                </article>
-              ))}
-              {!memberFinance.contributions.length ? <p className="text-xs text-slate-500">No personal contribution records yet.</p> : null}
-            </div>
-          </section>
-
-          <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-            <h2 className="text-sm font-bold text-slate-900">My Recent Payments</h2>
-            <div className="mt-2.5 grid gap-2">
-              {[...memberFinance.payments, ...memberFinance.event_payments].map((item) => (
-                <article key={item.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
-                  <div>
-                    <b className="block text-xs text-slate-900">{item.title}</b>
-                    <span className="text-[11px] text-slate-500">{item.date ?? ""} · {item.method}</span>
-                  </div>
-                  <span className="text-sm font-bold tabular-nums text-emerald-700">{item.amount.toLocaleString()} RWF</span>
-                </article>
-              ))}
-              {!memberFinance.payments.length && !memberFinance.event_payments.length ? (
-                <p className="text-xs text-slate-500">No personal payments recorded yet.</p>
-              ) : null}
-            </div>
-          </section>
-        </>
-      ) : null}
+      {showAdminFinance && !personal ? <AdminFinanceView adminFinance={adminFinance} /> : null}
+      {showContributions && personal ? <MobileContributions request={request} /> : null}
     </div>
   );
 }
 
-export function MobileFinanceView({ showAdminFinance, memberFinance, adminFinance }: { showAdminFinance: boolean; memberFinance: MemberFinanceData | null; adminFinance: AdminFinanceData | null }) {
-  const [section, setSection] = useState<"overview" | "contributions" | "payments" | "events" | "expenses">("overview");
-  const money = (value: number) => `${value.toLocaleString()} RWF`;
-  const tabs = ["overview", ...(showAdminFinance ? ["contributions"] : []), "payments", ...(showAdminFinance ? ["events", "expenses"] : [])] as Array<"overview" | "contributions" | "payments" | "events" | "expenses">;
+function AdminFinanceView({ adminFinance }: { adminFinance: AdminFinanceData | null }) {
+  const tabs = ["overview", "contributions", "payments", "events", "expenses"] as const;
+  const [section, setSection] = useState<(typeof tabs)[number]>("overview");
+  const money = (value: number) => value.toLocaleString() + " RWF";
   const labels: Record<typeof tabs[number], string> = { overview: "Overview", contributions: "Contrib.", payments: "Payments", events: "Events", expenses: "Expenses" };
   const payments = adminFinance?.payments ?? [];
   const expenses = adminFinance?.expenses ?? [];
   return <div className="space-y-4">
-    {showAdminFinance ? <a href="/admin/finance" className="flex items-center justify-between rounded-2xl border border-blue-100 bg-blue-50 px-3.5 py-3 text-xs font-bold text-blue-800"><span>Open full finance management</span><ExternalLink className="size-4" /></a> : null}
+    <a href="/admin/finance" className="flex items-center justify-between rounded-2xl border border-blue-100 bg-blue-50 px-3.5 py-3 text-xs font-bold text-blue-800"><span>Open full finance management</span><ExternalLink className="size-4" /></a>
     <div role="tablist" aria-label="Finance sections" className="flex gap-1 overflow-x-auto rounded-2xl border border-slate-200 bg-white p-1 shadow-sm">{tabs.map((tab) => <button key={tab} type="button" role="tab" aria-selected={section === tab} onClick={() => setSection(tab)} className={`min-h-10 shrink-0 rounded-xl px-3 text-[11px] font-bold ${section === tab ? "bg-blue-700 text-white" : "text-slate-600"}`}>{labels[tab]}</button>)}</div>
     {section === "overview" ? <>
-      {showAdminFinance && adminFinance ? <div className="grid grid-cols-2 gap-2.5"><FinanceMetric label="Payments received" value={money(payments.reduce((sum, item) => sum + item.amount, 0))} tone="emerald" /><FinanceMetric label="Expenses" value={money(expenses.reduce((sum, item) => sum + item.amount, 0))} tone="rose" /><FinanceMetric label="Active events" value={String(adminFinance.events.length)} tone="blue" /><FinanceMetric label="Contributions" value={String(adminFinance.contributions.length)} tone="amber" /></div> : null}
-      {showAdminFinance && adminFinance ? <FinanceList title="Recent Payments">{payments.slice(0, 8).map((item) => <FinanceRow key={item.id} title={item.member} meta={`${item.date} · ${item.method}`} amount={money(item.amount)} />)}</FinanceList> : null}
-      {memberFinance ? <FinanceList title="My Annual Contributions">{memberFinance.contributions.map((item) => <FinanceRow key={item.id} title={`Year ${item.year}`} meta={item.status} amount={money(item.annual_amount)} />)}</FinanceList> : null}
+      {adminFinance ? <div className="grid grid-cols-2 gap-2.5"><FinanceMetric label="Payments received" value={money(payments.reduce((sum, item) => sum + item.amount, 0))} tone="emerald" /><FinanceMetric label="Expenses" value={money(expenses.reduce((sum, item) => sum + item.amount, 0))} tone="rose" /><FinanceMetric label="Active events" value={String(adminFinance.events.length)} tone="blue" /><FinanceMetric label="Contributions" value={String(adminFinance.contributions.length)} tone="amber" /></div> : null}
+      {adminFinance ? <FinanceList title="Recent Payments">{payments.slice(0, 8).map((item) => <FinanceRow key={item.id} title={item.member} meta={`${item.date} · ${item.method}`} amount={money(item.amount)} />)}</FinanceList> : null}
     </> : null}
     {section === "contributions" && adminFinance ? <FinanceList title="Member Contributions">{adminFinance.contributions.map((item) => <FinanceRow key={item.id} title={item.member} meta={`${item.year} · ${item.status}`} amount={money(item.annual_amount)} />)}</FinanceList> : null}
-    {section === "payments" ? <>{showAdminFinance && adminFinance ? <FinanceList title="All Completed Payments">{payments.map((item) => <FinanceRow key={item.id} title={item.member} meta={`${item.date} · ${item.method}`} amount={money(item.amount)} />)}</FinanceList> : null}{memberFinance ? <FinanceList title="My Recent Payments">{[...memberFinance.payments, ...memberFinance.event_payments].map((item) => <FinanceRow key={item.id} title={item.title} meta={`${item.date ?? ""} · ${item.method}`} amount={money(item.amount)} />)}</FinanceList> : null}</> : null}
+    {section === "payments" && adminFinance ? <FinanceList title="All Completed Payments">{payments.map((item) => <FinanceRow key={item.id} title={item.member} meta={`${item.date} · ${item.method}`} amount={money(item.amount)} />)}</FinanceList> : null}
     {section === "events" && adminFinance ? <FinanceList title="Active Contribution Events">{adminFinance.events.map((item) => <article key={item.id} className="rounded-xl border border-slate-100 p-3"><b className="text-sm">{item.title}</b>{item.description ? <p className="mt-1 text-xs text-slate-600">{item.description}</p> : null}<p className="mt-2 text-xs font-semibold text-blue-700">Goal: {money(item.goal_amount)} · Suggested: {money(item.suggested_amount)}</p></article>)}</FinanceList> : null}
     {section === "expenses" && adminFinance ? <FinanceList title="Expenses">{expenses.map((item) => <FinanceRow key={item.id} title={item.category || "Expense"} meta={`${item.date || "No date"} · ${item.status}`} amount={money(item.amount)} tone="rose" />)}</FinanceList> : null}
   </div>;

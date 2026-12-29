@@ -968,6 +968,21 @@ input {
   }
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .permission-sheet[open] {
+    animation: permission-sheet-in 220ms ease-out;
+  }
+}
+
+.mobile-shell .permission-sheet :is(input, textarea, button) {
+  scroll-margin-block: 12px;
+}
+
+@keyframes permission-sheet-in {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
+}
+
 .mobile-shell {
   --dock-height: calc(61px + max(8px, env(safe-area-inset-bottom)));
   padding-bottom: calc(var(--dock-height) + 1rem);

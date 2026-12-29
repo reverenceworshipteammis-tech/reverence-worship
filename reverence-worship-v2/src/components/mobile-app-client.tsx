@@ -35,7 +35,6 @@ import {
   type AdminDashboardSummary,
   type AdminFinanceData,
   type AnnouncementItem,
-  type MemberFinanceData,
   type SongItem,
 } from "@/components/mobile-feature-views";
 import { MobileUsersManagementView } from "@/components/mobile-users-management-view";
@@ -178,7 +177,6 @@ export function MobileAppClient() {
   const [nextSong, setNextSong] = useState<number | null>(null);
   const [songState, setSongState] = useState<"loading" | "ready" | "failed">("loading");
   const [songs, setSongs] = useState<SongItem[]>([]);
-  const [memberFinance, setMemberFinance] = useState<MemberFinanceData | null>(null);
   const [adminFinance, setAdminFinance] = useState<AdminFinanceData | null>(null);
   const [performanceFailed, setPerformanceFailed] = useState(false);
   const [performanceData, setPerformanceData] = useState<MobilePerformanceData | null>(null);
@@ -365,11 +363,6 @@ export function MobileAppClient() {
         .catch(() => undefined);
     }
 
-    if (roleFeatures.contributions) {
-      fetchJson("/api/mobile/member?feature=contributions")
-        .then((data) => { if (active) setMemberFinance(data); })
-        .catch(() => undefined);
-    }
     if (roleFeatures.financeDpt) {
       fetchJson("/api/mobile/admin/finance")
         .then((data) => { if (active) setAdminFinance(data); })
@@ -482,11 +475,9 @@ export function MobileAppClient() {
           id ? current.map((item) => (item.id === id ? result.item : item)) : [result.item, ...current],
         );
       }
-      await refreshAdminSummary();
-      return true;
+      void refreshAdminSummary();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Unable to submit your request.");
-      return false;
+      return reason instanceof Error ? reason.message : "Unable to submit your request.";
     } finally {
       setPermissionBusy(false);
     }
@@ -794,7 +785,6 @@ export function MobileAppClient() {
     setNotices([]);
     setOlderUnread(0);
     setNoticeError("");
-    setMemberFinance(null);
     setAdminFinance(null);
     setDisciplineData(null);
     setAnnouncements([]);
@@ -1001,7 +991,7 @@ export function MobileAppClient() {
     workspace: { title: "Role Workspace", subtitle: "Tools and modules available for your role." },
     announcements: { title: "Announcements", subtitle: "Ministry updates and team notices." },
     music: { title: "Music", subtitle: "Browse worship playlists and songs." },
-    finance: { title: features.financeDpt ? "Finance" : "My Contributions", subtitle: "Contributions and payment records." },
+    finance: { title: features.financeDpt ? "Finance" : "My Contributions", subtitle: features.financeDpt ? "Contributions and payment records." : "" },
     forms: { title: features.intercessionDpt ? "Intercession & Spiritual Action Plans" : "Forms", subtitle: features.intercessionDpt ? "Forms, submissions, and spiritual action plans." : "Active spiritual forms and commitments." },
     users: { title: "User Management", subtitle: "Review member accounts and assigned roles." },
     settings: { title: "Settings", subtitle: "Manage app and notification preferences." },
@@ -1023,7 +1013,9 @@ export function MobileAppClient() {
               </button>
               <div>
                 <h1 className="text-xl font-bold tracking-tight text-blue-950">{headerTitles[tab].title}</h1>
-                <p className="mt-0.5 text-xs leading-4 text-slate-600">{headerTitles[tab].subtitle}</p>
+                {headerTitles[tab].subtitle && (
+                  <p className="mt-0.5 text-xs leading-4 text-slate-600">{headerTitles[tab].subtitle}</p>
+                )}
               </div>
             </div>
           </header>
@@ -1165,7 +1157,8 @@ export function MobileAppClient() {
           {tab === "finance" ? (
             <MobileFinanceView
               showAdminFinance={features.financeDpt}
-              memberFinance={memberFinance}
+              showContributions={features.contributions}
+              request={request}
               adminFinance={adminFinance}
             />
           ) : null}
