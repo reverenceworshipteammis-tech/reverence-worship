@@ -38,6 +38,7 @@ import {
   type MemberFinanceData,
   type SongItem,
 } from "@/components/mobile-feature-views";
+import { MobileUsersManagementView } from "@/components/mobile-users-management-view";
 import {
   MobileFormsView,
   type FormItem,
@@ -1178,7 +1179,7 @@ export function MobileAppClient() {
             />
           ) : null}
 
-          {tab === "users" && features.usersDpt ? <MobileUsersView token={token} /> : null}
+          {tab === "users" && features.usersDpt ? <MobileUsersManagementView token={token} /> : null}
 
           {tab === "profile" ? (
             <ProfileView
