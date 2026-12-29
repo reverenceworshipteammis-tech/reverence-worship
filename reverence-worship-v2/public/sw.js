@@ -10,11 +10,16 @@ self.addEventListener("fetch", () => {});
 
 self.addEventListener("push", (event) => {
   const data = event.data ? event.data.json() : {};
+  const notificationId = data.notificationId ? String(data.notificationId) : null;
   event.waitUntil(self.registration.showNotification(data.title || "Reverence Worship", {
     body: data.body || "You have a new notification.",
-    icon: "/pwa-icon-192.png",
+    icon: "/pwa-icon-512.png",
     badge: "/pwa-icon-192.png",
-    data: { url: data.url || "/app" },
+    tag: notificationId ? `reverence-${notificationId}` : "reverence-notification",
+    renotify: Boolean(notificationId),
+    silent: false,
+    timestamp: Date.now(),
+    data: { url: data.url || "/app", notificationId },
   }));
 });
 
