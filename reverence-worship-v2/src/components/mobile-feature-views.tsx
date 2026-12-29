@@ -2,7 +2,7 @@
 
 import { MobilePlaylists } from "./mobile-playlists";
 import { MobileSearch } from "./mobile-search";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { BarChart3, Bell, ChevronRight, ClipboardList, ExternalLink, FileText, Gavel, HandCoins, ListMusic, LoaderCircle, Music, Plus, Receipt, ShieldCheck } from "lucide-react";
 import type { mobileVisibleFeatures } from "@/lib/mobile-access";
 
@@ -43,6 +43,35 @@ export type AdminFinanceData = {
   contributions: Array<{ id: number; member: string; annual_amount: number; status: string; year: number }>;
   expenses: Array<{ id: number; category: string | null; description: string | null; amount: number; date: string | null; status: string; year: number }>;
 };
+
+export function MobileUsersView({ token }: { token: string | null }) {
+  const [users, setUsers] = useState<Array<{ id: number; name: string; email: string; status: string; roles: string[] }>>([]);
+  const [query, setQuery] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError("");
+    fetch("/api/mobile/admin/users", {
+      cache: "no-store",
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    })
+      .then(async (response) => {
+        const result = await response.json().catch(() => null);
+        if (!response.ok) throw new Error(result?.message || `Unable to load users (${response.status}).`);
+        return result;
+      })
+      .then((result) => { if (active) setUsers(result?.users ?? []); })
+      .catch((reason: unknown) => {
+        if (active) setError(reason instanceof Error ? reason.message : "Unable to load users.");
+      })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [token]);
+  const visible = users.filter((user) => `${user.name} ${user.email} ${user.roles.join(" ")}`.toLowerCase().includes(query.trim().toLowerCase()));
+  return <div className="space-y-4"><div className="flex items-center justify-between"><div><h2 className="text-base font-bold text-slate-900">User Management</h2><p className="mt-1 text-xs text-slate-500">Review member accounts and assigned roles.</p></div><span className="rounded-full bg-blue-50 px-2.5 py-1 text-[11px] font-bold text-blue-700">{users.length} users</span></div><MobileSearch label="Search users" value={query} onChange={setQuery} />{error ? <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{error}</div> : loading ? <p className="text-center text-sm text-slate-500">Loading users…</p> : <div className="grid gap-2">{visible.map((user) => <article key={user.id} className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm"><div className="flex items-start justify-between gap-2"><div className="min-w-0"><b className="block truncate text-sm text-slate-900">{user.name}</b><p className="mt-0.5 truncate text-xs text-slate-500">{user.email}</p></div><span className={`rounded-full px-2 py-1 text-[10px] font-bold capitalize ${user.status === "active" ? "bg-emerald-100 text-emerald-700" : user.status === "pending" ? "bg-amber-100 text-amber-700" : "bg-slate-100 text-slate-600"}`}>{user.status}</span></div><div className="mt-2 flex flex-wrap gap-1">{user.roles.map((role) => <span key={role} className="rounded-full bg-blue-50 px-2 py-1 text-[10px] font-semibold text-blue-700">{role}</span>)}</div></article>)}{!visible.length ? <p className="rounded-2xl border border-dashed border-slate-200 py-8 text-center text-sm text-slate-500">No users found.</p> : null}</div>}</div>;
+}
 
 type Features = ReturnType<typeof mobileVisibleFeatures>;
 

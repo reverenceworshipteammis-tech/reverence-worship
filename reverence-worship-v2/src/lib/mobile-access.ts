@@ -114,7 +114,10 @@ export function mobileVisibleFeatures(user: {
   const socialDpt = hasPermission(permissions, "social-fellowship", "view");
   const financeDpt = hasPermission(permissions, "finance", "view");
   const announcementsManage = hasPermission(permissions, "announcements", "create");
-  const usersDpt = hasPermission(permissions, "users");
+  // The user-management screen reads the user list, so it must require the
+  // same explicit View permission as its API endpoint. Other Users features
+  // (change status, assign roles, etc.) must not expose an empty screen.
+  const usersDpt = hasPermission(permissions, "users", "view");
   const probationDpt = hasPermission(permissions, "probation", "view");
   const actionPlans = hasPermission(permissions, "reports", "view");
   const permissionsManager = hasPermission(permissions, "permissions");

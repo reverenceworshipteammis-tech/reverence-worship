@@ -31,6 +31,7 @@ import {
   MobileFinanceView,
   MobileMusicView,
   MobileWorkspaceView,
+  MobileUsersView,
   type AdminDashboardSummary,
   type AdminFinanceData,
   type AnnouncementItem,
@@ -113,6 +114,7 @@ type Tab =
   | "music"
   | "finance"
   | "forms"
+  | "users"
   | "profile";
 
 function messageFrom(value: unknown, fallback: string) {
@@ -971,6 +973,7 @@ export function MobileAppClient() {
     music: { title: "Music", subtitle: "Browse worship playlists and songs." },
     finance: { title: features.financeDpt ? "Finance" : "My Contributions", subtitle: "Contributions and payment records." },
     forms: { title: "Forms", subtitle: "Active spiritual forms and commitments." },
+    users: { title: "User Management", subtitle: "Review member accounts and assigned roles." },
     profile: { title: "Profile", subtitle: "Your Reverence account, roles, and preferences." },
   };
 
@@ -1144,6 +1147,8 @@ export function MobileAppClient() {
               onSubmittedRefresh={refreshMobileForms}
             />
           ) : null}
+
+          {tab === "users" && features.usersDpt ? <MobileUsersView token={token} /> : null}
 
           {tab === "profile" ? (
             <ProfileView
@@ -1344,6 +1349,9 @@ function HomeView({
       ? { icon: <Bell />, label: "Announcements", click: () => onNavigate("announcements") }
       : null,
     features.bible ? { icon: <BookOpen />, label: "Read Bible", click: () => onNavigate("bible") } : null,
+    features.usersDpt
+      ? { icon: <UserCheck />, label: "User Management", click: () => onNavigate("users") }
+      : null,
   ].filter((item): item is NonNullable<typeof item> => item !== null);
 
   const [preview, setPreview] = useState<Notice | null>(null);
@@ -1735,6 +1743,9 @@ function MobileMenu({
       : []),
     ...(features.announcements || features.announcementsManage
       ? [{ label: "Announcements", icon: <Bell />, tab: "announcements" as const }]
+      : []),
+    ...(features.usersDpt
+      ? [{ label: "User Management", icon: <UserCheck />, tab: "users" as const }]
       : []),
     ...(features.hasAdminWorkspace || features.parent || features.family || features.playlists || features.contributions || features.forms
       ? [{ label: "Role workspace", icon: <LayoutGrid />, tab: "workspace" as const }]
