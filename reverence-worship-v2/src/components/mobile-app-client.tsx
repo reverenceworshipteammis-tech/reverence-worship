@@ -1172,6 +1172,8 @@ export function MobileAppClient() {
               forms={forms}
               results={formResults}
               canManageForms={features.intercessionDpt}
+              canCreateForms={features.intercessionCreate}
+              canViewReports={features.intercessionReports}
               onLoadFormDetail={loadFormDetail}
               onSubmitForm={submitFormInApp}
               onLoadSubmissionDetail={loadSubmissionDetail}

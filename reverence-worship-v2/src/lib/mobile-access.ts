@@ -113,6 +113,9 @@ export function mobileVisibleFeatures(user: {
   const musicDpt = hasPermission(permissions, "music-ministry", "view");
   const manageSongs = hasPermission(permissions, "music-ministry", "manage-songs");
   const intercessionDpt = hasPermission(permissions, "intercession", "view");
+  const intercessionCreate = hasPermission(permissions, "intercession", "create-forms");
+  const intercessionManage = hasPermission(permissions, "intercession", "manage-forms");
+  const intercessionReports = hasAnyPermission(permissions, "intercession", ["view-reports", "view-submissions", "export-reports"]);
   const socialDpt = hasPermission(permissions, "social-fellowship", "view");
   const financeDpt = hasPermission(permissions, "finance", "view");
   const announcementsManage = hasPermission(permissions, "announcements", "create");
@@ -157,6 +160,9 @@ export function mobileVisibleFeatures(user: {
     managePlaylists,
     deletePlaylists,
     intercessionDpt,
+    intercessionCreate,
+    intercessionManage,
+    intercessionReports,
     socialDpt,
     financeDpt,
     announcementsManage,
