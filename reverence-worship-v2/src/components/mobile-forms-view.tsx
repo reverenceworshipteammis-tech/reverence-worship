@@ -149,7 +149,8 @@ export function MobileFormsView({
   onLoadSubmissionDetail: (submissionId: number) => Promise<MobileSubmissionDetailPayload>;
   onSubmittedRefresh: () => Promise<void>;
 }) {
-  const [section, setSection] = useState<"available" | "results">("available");
+  const [section, setSection] = useState<"available" | "results" | "manage" | "reports">("available");
+  const [manageFilter, setManageFilter] = useState<"active" | "archived">("active");
   const [query, setQuery] = useState("");
   const visibleForms = forms.filter((form) => form.title.toLowerCase().includes(query.trim().toLowerCase()));
   const [detailLoading, setDetailLoading] = useState(false);
@@ -488,7 +489,7 @@ export function MobileFormsView({
 
   return (
     <div className="space-y-4">
-      <div className="inline-flex rounded-xl bg-slate-100 p-1">
+      <div className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1">
         <button
           type="button"
           onClick={() => setSection("available")}
@@ -496,7 +497,7 @@ export function MobileFormsView({
             section === "available" ? "bg-white text-blue-700 shadow-sm" : "text-slate-600"
           }`}
         >
-          Available Forms ({forms.length})
+          Available
         </button>
         <button
           type="button"
@@ -505,8 +506,9 @@ export function MobileFormsView({
             section === "results" ? "bg-white text-blue-700 shadow-sm" : "text-slate-600"
           }`}
         >
-          My Results ({results.length})
+          My Results
         </button>
+        {canManageForms ? <><button type="button" onClick={() => setSection("manage")} className={`rounded-lg px-3 py-1.5 text-xs font-bold ${section === "manage" ? "bg-white text-blue-700 shadow-sm" : "text-slate-600"}`}>Manage</button><button type="button" onClick={() => setSection("reports")} className={`rounded-lg px-3 py-1.5 text-xs font-bold ${section === "reports" ? "bg-white text-blue-700 shadow-sm" : "text-slate-600"}`}>Reports</button></> : null}
       </div>
 
       {detailError ? (
@@ -547,7 +549,7 @@ export function MobileFormsView({
             </p>
           ) : null}
         </div>
-      ) : (
+      ) : section === "results" ? (
         <div className="grid gap-2.5">
           {results.map((result) => (
             <button
@@ -569,7 +571,7 @@ export function MobileFormsView({
             </p>
           ) : null}
         </div>
-      )}
+      ) : section === "manage" ? <div className="space-y-3"><div className="flex rounded-xl bg-slate-100 p-1"><button onClick={() => setManageFilter("active")} className={`flex-1 rounded-lg py-2 text-xs font-bold ${manageFilter === "active" ? "bg-blue-600 text-white" : "text-slate-600"}`}>Active</button><button onClick={() => setManageFilter("archived")} className={`flex-1 rounded-lg py-2 text-xs font-bold ${manageFilter === "archived" ? "bg-blue-600 text-white" : "text-slate-600"}`}>Archived</button></div><a href="/admin/intercession/forms/create" className="block rounded-xl bg-blue-600 py-2.5 text-center text-sm font-bold text-white">＋ Create Form</a><MobileSearch label="Search forms..." value={query} onChange={setQuery} />{visibleForms.map((form) => <article key={form.id} className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm"><div className="flex items-center justify-between text-[10px] text-slate-500"><span>Submissions</span><span className="rounded-full bg-blue-100 px-2 py-1 text-blue-700">{form.status_label}</span></div><h3 className="mt-2 text-sm font-bold text-slate-900">{form.title}</h3><p className="mt-1 line-clamp-2 text-xs text-slate-500">{form.description || "No description provided."}</p><a href={`/admin/intercession/forms/${form.id}/edit`} className="mt-3 inline-block text-xs font-bold text-blue-700">Edit form</a></article>)}</div> : <div className="space-y-3"><div className="rounded-xl bg-slate-50 p-4 text-center"><p className="text-sm font-bold">Reports</p><p className="mt-1 text-xs text-slate-500">Review form participation and submission reports.</p><a href="/admin/intercession?section=reports" className="mt-3 inline-block rounded-lg bg-blue-600 px-3 py-2 text-xs font-bold text-white">Open Reports</a></div></div>}
     </div>
   );
 }
