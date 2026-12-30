@@ -8,6 +8,7 @@ import {
 import { executeSpiritualFormSubmission } from "@/lib/intercession-form-submit";
 import { commitmentProfileValues } from "@/lib/membership-commitment";
 import { hasPermission } from "@/lib/mobile-access";
+import { mobileAdminPermission } from "@/lib/mobile-admin";
 import { getMobileUserPermissions, mobileSession } from "@/lib/mobile-auth";
 import { prisma } from "@/lib/prisma";
 
@@ -57,6 +58,10 @@ export async function GET(
     if (!hasPermission(permissions, "intercession", "submit-forms")) {
       return NextResponse.json({ message: "You do not have permission to open forms." }, { status: 403 });
     }
+
+    const editMode = new URL(request.url).searchParams.get("edit") === "1";
+    const editor = editMode ? await mobileAdminPermission(request, "intercession", "edit-forms") : null;
+    if (editMode && !editor) return NextResponse.json({ message: "You do not have permission to edit forms." }, { status: 403 });
 
     const form = await withDatabaseRetry(() => prisma.spiritualForm.findUnique({
       where: { id: formId },
@@ -111,6 +116,7 @@ export async function GET(
       images: question.images,
       condition: question.condition,
       membershipTypeMapping: question.membershipTypeMapping,
+      ...(editMode ? { correctAnswer: question.correctAnswer, correctAnswers: question.correctAnswers, points: question.points } : {}),
     }));
 
     return NextResponse.json({
