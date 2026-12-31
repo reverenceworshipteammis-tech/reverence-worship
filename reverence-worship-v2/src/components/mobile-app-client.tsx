@@ -19,7 +19,9 @@ import {
   Megaphone,
   Menu,
   MessageCircle,
+  MoreVertical,
   Music,
+  Paperclip,
   LayoutGrid,
   Send,
   UserCheck,
@@ -112,6 +114,11 @@ type Post = {
   created_at: string;
   reactions: number;
   comments: number;
+  reply_to?: { id: number; body: string; author: string } | null;
+  reaction_counts?: Record<string, number>;
+  my_reaction?: string | null;
+  edited?: boolean;
+  attachment?: { name: string; image_type: string | null } | null;
 };
 
 type Tab =
@@ -182,7 +189,10 @@ export function MobileAppClient() {
   const [formResults, setFormResults] = useState<FormResultItem[]>([]);
   const [mobileReports, setMobileReports] = useState<MobileReportItem[]>([]);
   const [communityText, setCommunityText] = useState("");
+  const [communityFile, setCommunityFile] = useState<File | null>(null);
   const [communityBusy, setCommunityBusy] = useState(false);
+  const [communityReplyTo, setCommunityReplyTo] = useState<Post | null>(null);
+  const [communityEditing, setCommunityEditing] = useState<Post | null>(null);
   const [permissions, setPermissions] = useState<PermissionRequestItem[]>([]);
   const [permissionCaps, setPermissionCaps] =
     useState<MobilePermissionCapabilities>(defaultPermissionCaps);
@@ -490,6 +500,29 @@ export function MobileAppClient() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token, user?.id]);
 
+  useEffect(() => {
+    if (!token || !user || tab !== "community") return;
+    let active = true;
+    const refresh = async () => {
+      try {
+        const data = await request("/api/mobile/community?limit=20");
+        if (!active) return;
+        setPosts(data.items ?? []);
+        setCanPost(data.can_write === true);
+      } catch {
+        /* keep the current chat visible during a transient refresh failure */
+      }
+    };
+    const timer = window.setInterval(refresh, 8000);
+    const onFocus = () => void refresh();
+    window.addEventListener("focus", onFocus);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [request, tab, token, user?.id]);
+
   async function refreshAdminSummary() {
     if (!features.hasAdminWorkspace) return;
     await request("/api/mobile/admin")
@@ -545,22 +578,72 @@ export function MobileAppClient() {
 
   async function sendPost(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!communityText.trim()) return;
+    if (!communityText.trim() && !communityFile) return;
     setCommunityBusy(true);
     setError("");
     try {
-      const data = await request("/api/mobile/community", {
+      if (communityEditing) {
+        const data = await request("/api/mobile/community", {
+          method: "PATCH",
+          body: JSON.stringify({
+            action: "edit",
+            post_id: communityEditing.id,
+            body: communityText.trim(),
+          }),
+        });
+        if (data.ok !== false)
+          setPosts((current) =>
+            current.map((post) =>
+              post.id === communityEditing.id
+                ? { ...post, body: communityText.trim(), edited: true }
+                : post,
+            ),
+          );
+        setCommunityEditing(null);
+        setCommunityText("");
+        return;
+      }
+      const form = new FormData();
+      form.set("body", communityText.trim());
+      if (communityReplyTo)
+        form.set("reply_to_id", String(communityReplyTo.id));
+      if (communityFile) form.set("attachment", communityFile);
+      const response = await fetch("/api/mobile/community", {
         method: "POST",
-        body: JSON.stringify({ body: communityText.trim() }),
+        headers: { Authorization: `Bearer ${token}` },
+        body: form,
       });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok)
+        throw new Error(messageFrom(payload, "Unable to send message."));
+      const data = payload;
       setPosts((current) => [data.item, ...current]);
       setCommunityText("");
+      setCommunityFile(null);
+      setCommunityReplyTo(null);
     } catch (reason) {
       setError(
         reason instanceof Error ? reason.message : "Unable to send message.",
       );
     } finally {
       setCommunityBusy(false);
+    }
+  }
+
+  async function communityAction(action: Record<string, unknown>) {
+    try {
+      await request("/api/mobile/community", {
+        method: "PATCH",
+        body: JSON.stringify(action),
+      });
+      const latest = await request("/api/mobile/community?limit=20");
+      setPosts(latest.items ?? []);
+    } catch (reason) {
+      setError(
+        reason instanceof Error
+          ? reason.message
+          : "Unable to update this message.",
+      );
     }
   }
 
@@ -1326,7 +1409,7 @@ export function MobileAppClient() {
     { title: string; subtitle: string }
   > = {
     bible: { title: "Bible", subtitle: "Read, reflect, and grow in the Word." },
-    community: { title: "Chats", subtitle: "Talk with the Reverence family." },
+    community: { title: "Chats", subtitle: "" },
     discipline: {
       title: "Discipline",
       subtitle: "Attendance sessions and member discipline records.",
@@ -1470,14 +1553,36 @@ export function MobileAppClient() {
           {tab === "community" ? (
             <CommunityView
               userId={user.id}
+              isAdmin={
+                user.roles?.some(
+                  (role) =>
+                    role.name === "admin" || role.name === "super-admin",
+                ) ?? false
+              }
+              token={token}
               posts={posts}
               canPost={canPost}
               loadEarlier={chatCursor ? loadEarlierPosts : undefined}
               loadingEarlier={loadingHistory}
               text={communityText}
               busy={communityBusy}
+              file={communityFile}
+              onFile={setCommunityFile}
               onText={setCommunityText}
               onSubmit={sendPost}
+              replyTo={communityReplyTo}
+              editing={communityEditing}
+              onReply={setCommunityReplyTo}
+              onEdit={(post) => {
+                setCommunityEditing(post);
+                setCommunityText(post.body);
+                setCommunityFile(null);
+              }}
+              onCancelEdit={() => {
+                setCommunityEditing(null);
+                setCommunityText("");
+              }}
+              onAction={communityAction}
             />
           ) : null}
 
@@ -2525,32 +2630,90 @@ function MobileMenu({
 
 function CommunityView({
   userId,
+  isAdmin,
+  token,
   posts,
   canPost,
   loadEarlier,
   loadingEarlier,
   text,
   busy,
+  file,
+  onFile,
   onText,
   onSubmit,
+  replyTo,
+  editing,
+  onReply,
+  onEdit,
+  onCancelEdit,
+  onAction,
 }: {
   userId: number;
+  isAdmin: boolean;
+  token: string | null;
   posts: Post[];
   canPost: boolean;
   loadEarlier?: () => void;
   loadingEarlier: boolean;
   text: string;
   busy: boolean;
+  file: File | null;
+  onFile: (file: File | null) => void;
   onText: (value: string) => void;
   onSubmit: (event: React.FormEvent<HTMLFormElement>) => void;
+  replyTo: Post | null;
+  editing: Post | null;
+  onReply: (post: Post | null) => void;
+  onEdit: (post: Post) => void;
+  onCancelEdit: () => void;
+  onAction: (action: Record<string, unknown>) => void;
 }) {
   const newestId = posts[0]?.id;
+  const [openActionId, setOpenActionId] = useState<number | null>(null);
+  const [imageUrls, setImageUrls] = useState<Record<number, string>>({});
   useEffect(() => {
     window.scrollTo({
       top: newestId ? document.body.scrollHeight : 0,
       behavior: "instant",
     });
   }, [newestId]);
+
+  useEffect(() => {
+    let active = true;
+    const created: string[] = [];
+    const attachments = posts.filter((post) => post.attachment?.image_type);
+    if (!token || !attachments.length) return;
+    Promise.all(
+      attachments.map(async (post) => {
+        try {
+          const response = await fetch(
+            `/api/mobile/community/attachment/${post.id}?preview=1`,
+            { headers: { Authorization: `Bearer ${token}` } },
+          );
+          if (!response.ok) return null;
+          const url = URL.createObjectURL(await response.blob());
+          created.push(url);
+          return [post.id, url] as const;
+        } catch {
+          return null;
+        }
+      }),
+    ).then((entries) => {
+      if (active)
+        setImageUrls(
+          Object.fromEntries(
+            entries.filter((entry): entry is readonly [number, string] =>
+              Boolean(entry),
+            ),
+          ),
+        );
+    });
+    return () => {
+      active = false;
+      created.forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, [posts, token]);
 
   return (
     <div className={canPost ? "pb-20" : ""}>
@@ -2584,11 +2747,72 @@ function CommunityView({
                 {post.author.slice(0, 2).toUpperCase()}
               </span>
               <div
-                className={`max-w-[78%] ${mine ? "items-end" : "items-start"}`}
+                className={`relative max-w-[78%] ${mine ? "items-end" : "items-start"}`}
               >
                 <p
                   className={`mb-1 text-[10px] font-semibold ${mine ? "text-right text-blue-700" : "text-slate-600"}`}
                 >
+                  <div
+                    className={`hidden mb-1 flex-wrap gap-1 text-[10px] ${mine ? "justify-end" : ""}`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onReply(post)}
+                      className="rounded-full bg-white/80 px-2 py-1 text-slate-600"
+                    >
+                      Reply
+                    </button>
+                    {mine ? (
+                      <button
+                        type="button"
+                        onClick={() => onEdit(post)}
+                        className="rounded-full bg-white/80 px-2 py-1 text-slate-600"
+                      >
+                        Edit
+                      </button>
+                    ) : null}
+                    {mine ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onAction({ action: "delete", post_id: post.id })
+                        }
+                        className="rounded-full bg-white/80 px-2 py-1 text-rose-600"
+                      >
+                        Delete
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onAction({ action: "pin", post_id: post.id })
+                      }
+                      className="rounded-full bg-white/80 px-2 py-1 text-slate-600"
+                    >
+                      Pin
+                    </button>
+                    {(["👍", "❤️", "😂"] as const).map((emoji) => (
+                      <button
+                        key={emoji}
+                        type="button"
+                        onClick={() =>
+                          onAction({
+                            action: "react",
+                            post_id: post.id,
+                            kind: emoji,
+                          })
+                        }
+                        className="rounded-full bg-white/80 px-1.5 py-1"
+                      >
+                        {emoji}
+                      </button>
+                    ))}
+                  </div>
+                  {post.reply_to ? (
+                    <div className="mb-1 rounded bg-white/60 px-2 py-1 text-[10px] text-slate-600">
+                      Replying to {post.reply_to.author}: {post.reply_to.body}
+                    </div>
+                  ) : null}
                   {mine ? "You" : post.author}
                 </p>
                 <div
@@ -2598,6 +2822,20 @@ function CommunityView({
                       : "rounded-tl-sm bg-slate-100 text-slate-700"
                   }`}
                 >
+                  {post.attachment?.image_type && imageUrls[post.id] ? (
+                    <a
+                      href={imageUrls[post.id]}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="mb-1 block"
+                    >
+                      <img
+                        src={imageUrls[post.id]}
+                        alt={post.attachment.name}
+                        className="max-h-64 max-w-full rounded-lg object-contain"
+                      />
+                    </a>
+                  ) : null}
                   <p className="whitespace-pre-wrap wrap-anywhere">
                     {post.body}
                   </p>
@@ -2608,6 +2846,149 @@ function CommunityView({
                     minute: "2-digit",
                   }).format(new Date(post.created_at))}
                 </time>
+                {post.reactions ? (
+                  <span className="text-[10px] text-slate-500">
+                    {post.reactions} reaction{post.reactions === 1 ? "" : "s"}
+                  </span>
+                ) : null}
+                <div className="absolute right-1 top-5 z-10">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setOpenActionId((current) =>
+                        current === post.id ? null : post.id,
+                      )
+                    }
+                    className="rounded-full p-1 text-slate-500 hover:bg-slate-100"
+                    aria-label="Message actions"
+                  >
+                    <MoreVertical className="size-4" />
+                  </button>
+                  {openActionId === post.id ? (
+                    <div className="absolute right-0 top-full z-20 mt-1 grid min-w-32 gap-1 rounded-xl border border-slate-200 bg-white p-1 text-xs shadow-lg">
+                      {mine ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onReply(post);
+                            setOpenActionId(null);
+                          }}
+                          className="rounded-lg px-3 py-2 text-left hover:bg-slate-50"
+                        >
+                          Reply
+                        </button>
+                      ) : null}
+                      <div className="flex gap-1 px-2 py-1">
+                        {(["👍", "❤️", "😂"] as const).map((emoji) => (
+                          <button
+                            key={emoji}
+                            type="button"
+                            onClick={() => {
+                              onAction({
+                                action: "react",
+                                post_id: post.id,
+                                kind: emoji,
+                              });
+                              setOpenActionId(null);
+                            }}
+                            className="rounded-md p-1.5 hover:bg-slate-100"
+                          >
+                            {emoji}
+                          </button>
+                        ))}
+                      </div>
+                      {mine ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onEdit(post);
+                            setOpenActionId(null);
+                          }}
+                          className="rounded-lg px-3 py-2 text-left hover:bg-slate-50"
+                        >
+                          Edit
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        disabled={!mine && !isAdmin}
+                        onClick={() => {
+                          onAction({ action: "delete", post_id: post.id });
+                          setOpenActionId(null);
+                        }}
+                        className="rounded-lg px-3 py-2 text-left text-rose-600 hover:bg-rose-50 disabled:hidden"
+                      >
+                        Delete
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onAction({ action: "pin", post_id: post.id });
+                          setOpenActionId(null);
+                        }}
+                        className="rounded-lg px-3 py-2 text-left hover:bg-slate-50"
+                      >
+                        Pin
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+                <div
+                  className={`hidden mt-1 flex-wrap gap-1 text-[10px] ${mine ? "justify-end" : ""}`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => onReply(post)}
+                    className="rounded-full bg-slate-100 px-2 py-1 text-slate-600"
+                  >
+                    Reply
+                  </button>
+                  {mine ? (
+                    <button
+                      type="button"
+                      onClick={() => onEdit(post)}
+                      className="rounded-full bg-slate-100 px-2 py-1 text-slate-600"
+                    >
+                      Edit
+                    </button>
+                  ) : null}
+                  {mine ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onAction({ action: "delete", post_id: post.id })
+                      }
+                      className="rounded-full bg-rose-50 px-2 py-1 text-rose-600"
+                    >
+                      Delete
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onAction({ action: "pin", post_id: post.id })
+                    }
+                    className="rounded-full bg-slate-100 px-2 py-1 text-slate-600"
+                  >
+                    Pin
+                  </button>
+                  {(["👍", "❤️", "😂"] as const).map((emoji) => (
+                    <button
+                      key={emoji}
+                      type="button"
+                      onClick={() =>
+                        onAction({
+                          action: "react",
+                          post_id: post.id,
+                          kind: emoji,
+                        })
+                      }
+                      className="rounded-full bg-slate-100 px-1.5 py-1"
+                    >
+                      {emoji}
+                    </button>
+                  ))}
+                </div>
               </div>
             </article>
           );
@@ -2621,6 +3002,45 @@ function CommunityView({
           onSubmit={onSubmit}
           className="fixed inset-x-0 bottom-[var(--dock-height)] z-10 mx-auto flex max-w-md gap-2 border-t border-slate-100 bg-white px-4 py-3"
         >
+          {replyTo || editing ? (
+            <div className="absolute bottom-full left-4 right-4 mb-1 flex items-center justify-between rounded-lg bg-blue-50 px-3 py-2 text-xs text-blue-800">
+              <span>
+                {editing ? "Editing message" : `Replying to ${replyTo?.author}`}
+              </span>
+              <button
+                type="button"
+                onClick={editing ? onCancelEdit : () => onReply(null)}
+                className="font-bold"
+              >
+                ×
+              </button>
+            </div>
+          ) : null}
+          {file ? (
+            <div className="absolute bottom-full left-4 right-4 mb-1 flex items-center justify-between rounded-lg bg-blue-50 px-3 py-2 text-xs text-blue-800 shadow-sm">
+              <span className="min-w-0 truncate">{file.name}</span>
+              <button
+                type="button"
+                onClick={() => onFile(null)}
+                className="ml-2 font-bold"
+                aria-label="Remove image"
+              >
+                ×
+              </button>
+            </div>
+          ) : null}
+          <label
+            className="grid size-10 shrink-0 cursor-pointer place-items-center rounded-full bg-slate-100 text-slate-600 hover:bg-slate-200"
+            aria-label="Attach image"
+          >
+            <Paperclip className="size-4" />
+            <input
+              type="file"
+              accept="image/png,image/jpeg,image/gif,image/webp"
+              className="sr-only"
+              onChange={(event) => onFile(event.target.files?.[0] ?? null)}
+            />
+          </label>
           <input
             value={text}
             onChange={(event) => onText(event.target.value)}

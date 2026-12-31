@@ -1941,13 +1941,6 @@ function AdminFinanceView({
   const expenses = adminFinance?.expenses ?? [];
   return (
     <div className="space-y-4">
-      <a
-        href="/admin/finance"
-        className="flex items-center justify-between rounded-2xl border border-blue-100 bg-blue-50 px-3.5 py-3 text-xs font-bold text-blue-800"
-      >
-        <span>Open full finance management</span>
-        <ExternalLink className="size-4" />
-      </a>
       <div
         role="tablist"
         aria-label="Finance sections"
@@ -2125,7 +2118,9 @@ function AdminFinanceView({
         </>
       ) : null}
       {section === "payments" && adminFinance ? (
-        <FinanceList title="All Completed Payments">
+        <>
+          <MobilePaymentsManagement payments={payments} />
+          {/* <FinanceList title="All Completed Payments">
           {payments.map((item) => (
             <FinanceRow
               key={item.id}
@@ -2134,7 +2129,8 @@ function AdminFinanceView({
               amount={money(item.amount)}
             />
           ))}
-        </FinanceList>
+        </FinanceList> */}
+        </>
       ) : null}
       {section === "events" && adminFinance ? (
         <FinanceList title="Active Contribution Events">
@@ -2171,6 +2167,89 @@ function AdminFinanceView({
         </FinanceList>
       ) : null}
     </div>
+  );
+}
+
+function MobilePaymentsManagement({
+  payments,
+}: {
+  payments: AdminFinanceData["payments"];
+}) {
+  const [search, setSearch] = useState("");
+  const filtered = payments.filter((payment) =>
+    payment.member.toLowerCase().includes(search.toLowerCase()),
+  );
+  const total = filtered.reduce((sum, payment) => sum + payment.amount, 0);
+  return (
+    <section className="space-y-3">
+      <div className="grid grid-cols-2 gap-2">
+        <label className="text-[10px] text-slate-500">
+          From
+          <input
+            type="date"
+            className="mt-1 w-full rounded-lg border border-slate-200 p-2 text-xs"
+          />
+        </label>
+        <label className="text-[10px] text-slate-500">
+          To
+          <input
+            type="date"
+            className="mt-1 w-full rounded-lg border border-slate-200 p-2 text-xs"
+          />
+        </label>
+      </div>
+      <input
+        value={search}
+        onChange={(event) => setSearch(event.target.value)}
+        placeholder="Search by member name..."
+        className="w-full rounded-lg border border-slate-200 p-2.5 text-xs"
+      />
+      <button className="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white">
+        ▣ Export Excel
+      </button>
+      <div className="grid grid-cols-2 gap-2">
+        <FinanceMetric
+          label="Total Payments"
+          value={`RWF ${total.toLocaleString()}`}
+          tone="blue"
+        />
+        <FinanceMetric
+          label="Total Transactions"
+          value={String(filtered.length)}
+          tone="emerald"
+        />
+      </div>
+      <div className="space-y-2">
+        {filtered.map((payment, index) => (
+          <article
+            key={payment.id}
+            className="rounded-xl border border-slate-100 bg-white p-3 shadow-sm"
+          >
+            <div className="flex justify-between">
+              <span className="text-[10px] text-slate-400">
+                #{index + 1}　{payment.date}
+              </span>
+              <span className="rounded-full bg-purple-50 px-2 py-1 text-[10px] text-purple-600">
+                {payment.method}
+              </span>
+            </div>
+            <h3 className="mt-2 text-sm font-semibold">{payment.member}</h3>
+            <p className="text-[10px] text-slate-500">
+              Year {payment.year} · {payment.method}
+            </p>
+            <div className="mt-2 flex items-center justify-between">
+              <span className="text-xs font-bold text-emerald-600">
+                RWF {payment.amount.toLocaleString()}
+              </span>
+              <span className="flex gap-3 text-blue-600">
+                ⌕　✎　
+                <Trash2 className="size-4 text-red-500" />
+              </span>
+            </div>
+          </article>
+        ))}
+      </div>
+    </section>
   );
 }
 
