@@ -1,26 +1,31 @@
 "use client";
 
+import { groupDisciplineRecords } from "@/lib/discipline-history";
+import type { PermissionRequestItem } from "./mobile-permission-view";
 import { MobileSearch } from "./mobile-search";
 import { useMemo, useState } from "react";
-import { BarChart3, CalendarCheck, CheckCircle2, ClipboardCheck, ListTodo, LoaderCircle, Plus, Save, Settings, UserRoundCheck, Users } from "lucide-react";
+import { ChevronDown, CheckCircle2, ClipboardCheck, LoaderCircle, Plus, Save, UserRoundCheck, Users } from "lucide-react";
 import { kigaliDateKey } from "@/lib/calendar-date";
 
 export type MobileDisciplineData = {
-  capabilities: { view: boolean; mark_attendance: boolean; complete_attendance: boolean; record_discipline: boolean; complete_discipline: boolean; resolve_discipline: boolean; manage_action_plans: boolean; view_probation: boolean; settings_attendance: boolean; settings_discipline: boolean; settings_permissions: boolean };
-  overview: { attendance_rate: number; communication_rate: number; discipline_rate: number; permission_requests: number; performance_period: string };
-  recent_permissions: Array<{ id: number; member: string; type: string; reason: string; status: string; date: string }>;
+  capabilities: { view: boolean; mark_attendance: boolean; complete_attendance: boolean; record_discipline: boolean; complete_discipline: boolean; resolve_discipline: boolean; delete_discipline: boolean; view_probation: boolean };
   members: Array<{ id: number; name: string; email: string; include_in_attendance: boolean; include_in_discipline: boolean; allow_permission_requests: boolean }>;
   attendance: Array<{ date: string; session_type: string; completed: boolean; records: Array<{ id: number; user_id: number; user_name: string; status: string; on_time: boolean; communicated: boolean; discipline_points: number; late_minutes: number; notes: string | null }> }>;
   sessions: Array<{ date: string; title: string; attendance_session_type: string | null; completed: boolean }>;
   records: Array<{ id: number; user_id: number; user_name: string; title: string; description: string | null; points: number; type: string | null; status: string; date: string; recorded_by: string | null; resolved_by: string | null; resolved_at: string | null; resolved_notes: string | null }>;
-  action_plans: Array<{ id: number; title: string; description: string | null; start_date: string; due_date: string; status: string; priority: string; progress: number; created_by: string; created_at: string; tasks: Array<{ id: number; title: string; milestone: string | null; budget: number; start_date: string | null; deadline: string | null; priority: string; progress: number; status: string }> }>;
   probations: Array<{ id: number; member: string; assigned_admin: string; state: string; start_date: string; expected_end_date: string; days_remaining: number; overdue: boolean; summary: string | null; monitoring: { attendance: { total: number; present: number; late: number; rate: number }; communication: { total: number; communicated: number; rate: number }; discipline: { total: number; positive: number; unresolved: number; rate: number }; permissions: { total: number; pending: number }; needs_attention: boolean; attention_reasons: string[] } | null }>;
 };
 
-type Props = { data: MobileDisciplineData | null; busy: boolean; onSave: (body: unknown) => Promise<boolean>; onResolve: (id: number, notes: string) => Promise<boolean>; onOpenPermissions: () => void };
+function approvedMembers(permissions: PermissionRequestItem[], date: string) {
+  return new Set(permissions.filter((item) =>
+    item.status === "approved" && item.start_date <= date && date <= item.end_date
+  ).map((item) => item.user_id));
+}
 
-export function MobileDisciplineView({ data, busy, onSave, onResolve, onOpenPermissions }: Props) {
-  const [section, setSection] = useState<"overview" | "attendance" | "permission" | "records" | "plans" | "settings" | "probation">("overview");
+type Props = { permissions: PermissionRequestItem[]; data: MobileDisciplineData | null; busy: boolean; onSave: (body: unknown) => Promise<boolean>; permissionView: React.ReactNode };
+
+export function MobileDisciplineView({ data, busy, onSave, permissions, permissionView }: Props) {
+  const [section, setSection] = useState<DisciplineSection>("attendance");
   const [memberQuery, setMemberQuery] = useState("");
   const [probationQuery, setProbationQuery] = useState("");
   const [openAttendance, setOpenAttendance] = useState(false);
@@ -34,7 +39,6 @@ export function MobileDisciplineView({ data, busy, onSave, onResolve, onOpenPerm
   const [behaviour, setBehaviour] = useState<Record<number, "good" | "bad">>({});
   const [notes, setNotes] = useState<Record<number, string>>({});
   const [error, setError] = useState("");
-  const [settings, setSettings] = useState<Record<number, { attendance: boolean; discipline: boolean; permission: boolean }>>({});
 
   const completedAttendance = useMemo(() => (data?.attendance ?? []).filter((item) => item.completed), [data]);
   const currentAttendance = completedAttendance.find((item) => `${item.date}|${item.session_type}` === attendanceKey);
@@ -44,19 +48,25 @@ export function MobileDisciplineView({ data, busy, onSave, onResolve, onOpenPerm
   const visibleAttendanceMembers = attendanceMembers.filter((member) => member.name.toLowerCase().includes(memberQuery.trim().toLowerCase()));
   const visibleProbations = (data?.probations ?? []).filter((item) => item.member.toLowerCase().includes(probationQuery.trim().toLowerCase()));
   const emptyDetail = { present: false, onTime: false, communicated: false, discipline: 0, excused: false, lateMinutes: 0, notes: undefined };
+  const permits = useMemo(() => approvedMembers(permissions, date), [permissions, date]);
   const attendanceCounts = attendanceMembers.reduce((counts, member) => {
     const detail = attendanceDetails[member.id] ?? emptyDetail;
+    const permitted = detail.excused || permits.has(member.id);
+    if (permitted) counts.permit++;
     if (detail.present) detail.onTime ? counts.present += 1 : counts.late += 1;
-    else if (detail.excused) counts.permit += 1;
-    else counts.absent += 1;
+    else if (!permitted) counts.absent++;
     return counts;
   }, { present: 0, late: 0, absent: 0, permit: 0 });
 
   if (!data) return <div className="grid min-h-40 place-items-center text-sm text-slate-500"><LoaderCircle className="size-5 animate-spin" /></div>;
-  if ((section as string) === "overview") return <><MobileDisciplineNav active="overview" onNavigate={setSection} data={data} /><MobileDisciplineOverview data={data} onNavigate={setSection} /></>;
-  if ((section as string) === "plans") return <><MobileDisciplineNav active="plans" onNavigate={setSection} data={data} /><MobileDisciplinePlans data={data} onBack={() => setSection("overview")} /></>;
-  if ((section as string) === "settings") return <><MobileDisciplineNav active="settings" onNavigate={setSection} data={data} /><MobileDisciplineSettings data={data} busy={busy} settings={settings} setSettings={setSettings} onSave={saveSettings} onBack={() => setSection("overview")} /></>;
-
+  if (section === "permission") {
+    return (
+      <>
+        <MobileDisciplineNav active={section} onNavigate={setSection} data={data} />
+        {permissionView}
+      </>
+    );
+  }
   function openSession(session: MobileDisciplineData["attendance"][number] | null) {
     if (session && draft?.date === session.date && draft.session_type === session.session_type) {
       setMemberQuery("");
@@ -99,83 +109,51 @@ export function MobileDisciplineView({ data, busy, onSave, onResolve, onOpenPerm
     if (ok) { setOpenDiscipline(false); setBehaviour({}); setNotes({}); }
   }
 
-  async function saveSettings() {
-    const members = data?.members.map((member) => ({ id: member.id, include_in_attendance: settings[member.id]?.attendance ?? member.include_in_attendance, include_in_discipline: settings[member.id]?.discipline ?? member.include_in_discipline, allow_permission_requests: settings[member.id]?.permission ?? member.allow_permission_requests })) ?? [];
-    setError("");
-    const ok = await onSave({ action: "save-settings", members });
-    if (ok) setSettings({});
-  }
-
-  function exportAttendance() {
-    const rows = attendanceMembers.map((member) => {
-      const detail = attendanceDetails[member.id] ?? emptyDetail;
-      return [member.name, detail.present ? "Yes" : "No", detail.onTime ? "Yes" : "No", detail.communicated ? "Yes" : "No", detail.discipline ? "Yes" : "No"];
-    });
-    const csv = [["Member", "Present", "Time", "Comm.", "Disc."], ...rows].map((row) => row.map((cell) => `"${cell.replaceAll('"', '""')}"`).join(",")).join("\n");
-    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `attendance-${date}-${sessionType.replaceAll(/\s+/g, "-").toLowerCase()}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
-  }
-
-  function exportProbation() {
-    const rows = (data?.probations ?? []).map((item) => [item.member, item.state, item.start_date, item.expected_end_date, String(item.days_remaining), item.overdue ? "Yes" : "No"]);
-    const csv = [["Member", "State", "Start date", "Expected end", "Days remaining", "Overdue"], ...rows].map((row) => row.map((cell) => `"${cell.replaceAll('"', '""')}"`).join(",")).join("\n");
-    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
-    const link = document.createElement("a"); link.href = url; link.download = "probation-report.csv"; link.click(); URL.revokeObjectURL(url);
-  }
-
   return <div className="space-y-4"><MobileDisciplineNav active={section} onNavigate={setSection} data={data} />
-    <div role="group" aria-label="Discipline sections" className="hidden">{([
-      { id: "overview", label: "Overview", Icon: BarChart3 }, { id: "attendance", label: "Attendance", Icon: CalendarCheck }, { id: "permission", label: "Requests", Icon: ClipboardCheck }, { id: "records", label: "Records", Icon: ClipboardCheck }, { id: "plans", label: "Plans", Icon: ListTodo }, { id: "settings", label: "Settings", Icon: Settings }, { id: "probation", label: "Probation", Icon: UserRoundCheck },
-    ] as const).filter((item) => item.id !== "probation" || data.capabilities.view_probation).map(({ id, label, Icon }) => <button key={id} aria-pressed={section === id} onClick={() => { setSection(id); setMemberQuery(""); }} className={`inline-flex min-h-11 grow basis-[84px] min-[375px]:basis-[78px] flex-col items-center justify-center gap-1 rounded-xl px-1 py-2 ${section === id ? "bg-blue-700 text-white shadow-sm" : "text-slate-700"}`}><Icon className="size-3.5" />{label}</button>)}</div>
     {error ? <p className="rounded-xl bg-rose-50 p-3 text-xs font-semibold text-rose-700">{error}</p> : null}
-    {section === "probation" ? <div className="rounded-2xl border border-blue-100 bg-blue-50 p-3"><div className="flex gap-2"><a href="/admin/probation" className="flex-1 rounded-lg bg-blue-700 px-2.5 py-2 text-center text-[11px] font-bold text-white">Enroll member</a><button type="button" onClick={exportProbation} className="rounded-lg border border-blue-200 bg-white px-2.5 py-2 text-[11px] font-bold text-blue-700">Export</button></div><input value={probationQuery} onChange={(event) => setProbationQuery(event.target.value)} placeholder="Search probation members..." className="mt-2.5 w-full rounded-lg border border-blue-200 bg-white px-3 py-2 text-xs text-slate-800" /></div> : null}
-    {section === "probation" ? <div className="space-y-2"><div className="rounded-2xl border border-blue-100 bg-blue-50 p-3"><p className="text-xs font-bold text-blue-900">Probation monitoring</p><p className="mt-1 text-[11px] text-blue-800">Review attendance, communication, discipline progress, pending permissions, and attention alerts for each active probation member.</p></div>{data.probations.map((item) => item.monitoring ? <article key={`monitor-${item.id}`} className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm"><div className="flex items-center justify-between gap-2"><b className="text-sm text-slate-900">{item.member}</b><span className={`rounded-full px-2 py-1 text-[10px] font-bold ${item.overdue ? "bg-rose-100 text-rose-700" : "bg-blue-100 text-blue-700"}`}>{item.overdue ? "Review overdue" : `${item.days_remaining} days left`}</span></div><div className="mt-2 grid gap-1.5"><ProbationScore label="Attendance" rate={item.monitoring.attendance.rate} detail={`${item.monitoring.attendance.present}/${item.monitoring.attendance.total} present · ${item.monitoring.attendance.late} late`} /><ProbationScore label="Communication" rate={item.monitoring.communication.rate} detail={`${item.monitoring.communication.communicated}/${item.monitoring.communication.total} communicated`} /><ProbationScore label="Discipline" rate={item.monitoring.discipline.rate} detail={`${item.monitoring.discipline.positive}/${item.monitoring.discipline.total} positive · ${item.monitoring.discipline.unresolved} unresolved`} /></div>{item.monitoring.permissions.total ? <p className="mt-2 text-[11px] text-slate-500">Permissions: {item.monitoring.permissions.pending} pending of {item.monitoring.permissions.total}</p> : null}{item.monitoring.needs_attention ? <p className="mt-2 rounded-lg bg-rose-50 p-2 text-[11px] font-semibold text-rose-700">Needs attention: {item.monitoring.attention_reasons.join(", ")}</p> : null}</article> : null)}</div> : null}
+    {section === "probation" ? <div className="rounded-2xl border border-blue-100 bg-blue-50 p-3"><div className="flex gap-2"><a href="/admin/probation" className="flex-1 rounded-lg bg-blue-700 px-2.5 py-2 text-center text-[11px] font-bold text-white">Enroll member</a></div><input value={probationQuery} onChange={(event) => setProbationQuery(event.target.value)} placeholder="Search probation members..." className="mt-2.5 w-full rounded-lg border border-blue-200 bg-white px-3 py-2 text-xs text-slate-800" /></div> : null}
+    {section === "probation" ? <div className="space-y-2">{data.probations.map((item) => item.monitoring ? <article key={`monitor-${item.id}`} className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm"><div className="flex items-center justify-between gap-2"><b className="text-sm text-slate-900">{item.member}</b><span className={`rounded-full px-2 py-1 text-[10px] font-bold ${item.overdue ? "bg-rose-100 text-rose-700" : "bg-blue-100 text-blue-700"}`}>{item.overdue ? "Review overdue" : `${item.days_remaining} days left`}</span></div><div className="mt-2 grid gap-1.5"><ProbationScore label="Attendance" rate={item.monitoring.attendance.rate} detail={`${item.monitoring.attendance.present}/${item.monitoring.attendance.total} present · ${item.monitoring.attendance.late} late`} /><ProbationScore label="Communication" rate={item.monitoring.communication.rate} detail={`${item.monitoring.communication.communicated}/${item.monitoring.communication.total} communicated`} /><ProbationScore label="Discipline" rate={item.monitoring.discipline.rate} detail={`${item.monitoring.discipline.positive}/${item.monitoring.discipline.total} positive · ${item.monitoring.discipline.unresolved} unresolved`} /></div>{item.monitoring.permissions.total ? <p className="mt-2 text-[11px] text-slate-500">Permissions: {item.monitoring.permissions.pending} pending of {item.monitoring.permissions.total}</p> : null}{item.monitoring.needs_attention ? <p className="mt-2 rounded-lg bg-rose-50 p-2 text-[11px] font-semibold text-rose-700">Needs attention: {item.monitoring.attention_reasons.join(", ")}</p> : null}</article> : null)}</div> : null}
 
-    {section === "overview" ? <div className="space-y-3"><h2 className="text-sm font-bold text-blue-950">Recent attendance</h2>{!data.attendance.length ? <Empty icon={<CalendarCheck />} text="No attendance sessions yet." /> : null}{data.attendance.slice(0, 3).map((item) => <article key={`${item.date}-${item.session_type}`} className="rounded-2xl border border-slate-200 bg-white p-3"><b className="text-sm">{item.session_type}</b><p className="mt-1 text-xs text-slate-500">{item.date} · {item.records.filter((record) => record.status === "present").length} present · {item.completed ? "Completed" : "Draft"}</p></article>)}</div> : section === "permission" ? <div className="rounded-2xl border border-blue-100 bg-blue-50 p-4"><ClipboardCheck className="size-6 text-blue-700" /><b className="mt-2 block text-sm">Permission Requests</b><p className="mt-1 text-xs leading-5 text-slate-600">Open the dedicated mobile request area to submit, review, approve, reject, or delete requests according to your role.</p><button onClick={onOpenPermissions} className="mt-3 rounded-xl bg-blue-600 px-3 py-2 text-xs font-bold text-white">Open Permission Requests</button></div> : section === "plans" ? <div className="space-y-2">{data.capabilities.manage_action_plans ? data.action_plans.map((plan) => <article key={plan.id} className="rounded-2xl border border-slate-200 bg-white p-3.5"><div className="flex justify-between gap-2"><b className="text-sm">{plan.title}</b><span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-bold text-blue-700">{plan.progress}%</span></div><p className="mt-1 text-xs text-slate-500">Due {plan.due_date} · {plan.tasks.length} tasks</p><div className="mt-3 h-1.5 overflow-hidden rounded-full bg-slate-100"><div className="h-full bg-blue-600" style={{ width: `${plan.progress}%` }} /></div>{plan.tasks.slice(0, 3).map((task) => <p key={task.id} className="mt-2 text-xs text-slate-600">• {task.title} {task.deadline ? `— ${task.deadline}` : ""}</p>)}</article>) : <Empty icon={<ListTodo />} text="Your role cannot manage Discipline action plans." />}{data.capabilities.manage_action_plans && !data.action_plans.length ? <Empty icon={<ListTodo />} text="No Discipline action plans yet." /> : null}</div> : section === "settings" ? <div className="space-y-3">{!(data.capabilities.settings_attendance || data.capabilities.settings_discipline || data.capabilities.settings_permissions) ? <Empty icon={<Settings />} text="Your role cannot change Discipline settings." /> : <><p className="text-xs leading-5 text-slate-500">Choose which members are included in each Discipline feature. Your role controls which switches you can change.</p><div className="max-h-[55vh] space-y-2 overflow-y-auto">{data.members.map((member) => { const current = settings[member.id] ?? { attendance: member.include_in_attendance, discipline: member.include_in_discipline, permission: member.allow_permission_requests }; return <article key={member.id} className="rounded-2xl border border-slate-200 bg-white p-3"><b className="text-sm">{member.name}</b><div className="mt-2 grid grid-cols-3 gap-1 text-[10px] font-semibold">{data.capabilities.settings_attendance ? <Toggle label="Attendance" checked={current.attendance} onClick={() => setSettings((all) => ({ ...all, [member.id]: { ...current, attendance: !current.attendance } }))} /> : null}{data.capabilities.settings_discipline ? <Toggle label="Records" checked={current.discipline} onClick={() => setSettings((all) => ({ ...all, [member.id]: { ...current, discipline: !current.discipline } }))} /> : null}{data.capabilities.settings_permissions ? <Toggle label="Requests" checked={current.permission} onClick={() => setSettings((all) => ({ ...all, [member.id]: { ...current, permission: !current.permission } }))} /> : null}</div></article>; })}</div><button disabled={busy} onClick={() => void saveSettings()} className="w-full rounded-xl bg-blue-600 py-2.5 text-sm font-bold text-white disabled:opacity-50">Save member settings</button></>}</div> : section === "probation" ? <div className="space-y-2">{data.probations.map((item) => <article key={item.id} className="rounded-2xl border border-slate-200 bg-white p-3.5"><div className="flex justify-between gap-2"><b className="text-sm">{item.member}</b><span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">{item.state}</span></div><p className="mt-1 text-xs text-slate-500">Review by {item.expected_end_date} · Assigned to {item.assigned_admin}</p>{item.summary ? <p className="mt-2 text-xs text-slate-600">{item.summary}</p> : null}</article>)}{!data.probations.length ? <Empty icon={<UserRoundCheck />} text="No active probation members." /> : null}</div> : section === "attendance" ? <>
-      <div className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm">
-        <div className="flex items-start justify-between gap-3"><div><h2 className="text-base font-bold text-slate-900">Mark Attendance</h2><p className="mt-1 text-xs text-slate-500">{sessionType} · {date}</p></div>{(data.capabilities.mark_attendance || data.capabilities.complete_attendance) ? <button onClick={() => draft ? openSession(null) : setOpenAttendance(true)} className="rounded-lg bg-blue-600 px-2.5 py-1.5 text-[11px] font-bold text-white">Start session</button> : null}</div>
-        <div className="mt-3 grid grid-cols-4 gap-1.5 text-center text-[10px]">{([['Present', attendanceCounts.present, 'bg-blue-50 text-blue-700'], ['Late', attendanceCounts.late, 'bg-amber-50 text-amber-700'], ['Absent', attendanceCounts.absent, 'bg-rose-50 text-rose-700'], ['Permit', attendanceCounts.permit, 'bg-emerald-50 text-emerald-700']] as const).map(([label, count, colors]) => <div key={label} className={`rounded-lg px-1.5 py-2 ${colors}`}><span className="block">{label}</span><b className="mt-0.5 block text-sm">{count}</b></div>)}</div>
-      </div>
+    {section === "probation" ? <div className="space-y-2">{data.probations.map((item) => <article key={item.id} className="rounded-2xl border border-slate-200 bg-white p-3.5"><div className="flex justify-between gap-2"><b className="text-sm">{item.member}</b><span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">{item.state}</span></div><p className="mt-1 text-xs text-slate-500">Review by {item.expected_end_date} · Assigned to {item.assigned_admin}</p>{item.summary ? <p className="mt-2 text-xs text-slate-600">{item.summary}</p> : null}</article>)}{!data.probations.length ? <Empty icon={<UserRoundCheck />} text="No active probation members." /> : null}</div> : section === "attendance" ? <>
+      <AttendanceDashboard permissions={permissions} data={data} busy={busy} draft={draft && {
+        ...draft,
+        records: draft.records.map((record) => {
+          const detail = attendanceDetails[record.user_id];
+          return detail ? {
+            ...record,
+            status: detail.present ? "present" : detail.excused ? "excused" : "absent",
+            on_time: detail.onTime,
+            communicated: detail.communicated,
+            discipline_points: detail.discipline,
+          } : record;
+        }),
+      }}
+        onResume={openSession} onStart={() => draft ? openSession(null) : setOpenAttendance(true)} />
       {openAttendance ? <div className="fixed inset-0 z-[80] grid place-items-end bg-slate-950/45 sm:place-items-center sm:p-4"><div className="flex max-h-[95dvh] w-full flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:max-w-lg sm:rounded-2xl">
         <div className="flex items-center justify-between border-b border-slate-100 px-3 py-2"><div><h3 className="text-sm font-bold text-slate-900">Mark Attendance</h3><p className="mt-0.5 text-[11px] text-slate-500">{sessionType} · {date}</p></div><button type="button" onClick={() => setOpenAttendance(false)} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100" aria-label="Close attendance"><span className="text-xl leading-none">×</span></button></div>
         <div className="space-y-3 overflow-y-auto bg-slate-50 p-3.5">
         <div className="grid grid-cols-4 gap-1.5 text-center text-[9px]"><div className="rounded-lg bg-blue-50 px-1 py-1.5 text-blue-700">Present<b className="block text-sm">{attendanceCounts.present}</b></div><div className="rounded-lg bg-amber-50 px-1 py-1.5 text-amber-700">Late<b className="block text-sm">{attendanceCounts.late}</b></div><div className="rounded-lg bg-rose-50 px-1 py-1.5 text-rose-700">Absent<b className="block text-sm">{attendanceCounts.absent}</b></div><div className="rounded-lg bg-emerald-50 px-1 py-1.5 text-emerald-700">Permit<b className="block text-sm">{attendanceCounts.permit}</b></div></div>
         <div className="grid grid-cols-1 gap-2 min-[400px]:grid-cols-2"><label className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Session date<input disabled={!!draft} aria-label="Session date" type="date" value={date} onChange={(event) => setDate(event.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 bg-white p-2 text-sm font-normal normal-case tracking-normal text-slate-900" /></label><label className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Session name<input disabled={!!draft} value={sessionType} onChange={(event) => setSessionType(event.target.value)} placeholder="Session name" className="mt-1 w-full rounded-xl border border-slate-200 bg-white p-2 text-sm font-normal normal-case tracking-normal text-slate-900" /></label></div>
-        <div className="flex items-center gap-2"><div className="min-w-0 flex-1"><MobileSearch label="Search user" value={memberQuery} onChange={setMemberQuery} /></div><button type="button" onClick={exportAttendance} className="mt-5 rounded-lg bg-blue-600 px-3 py-2 text-[11px] font-bold text-white">Export</button></div>
+        <MobileSearch label="Search user" value={memberQuery} onChange={setMemberQuery} />
         <p className="border-b border-slate-300 pb-2 text-[11px] font-semibold text-slate-600">Members Attendance</p>
         <div className="max-h-[48vh] space-y-2 overflow-y-auto">
-          {visibleAttendanceMembers.map((member) => { const detail = attendanceDetails[member.id] ?? emptyDetail; const update = (patch: Partial<typeof detail>) => setAttendanceDetails((current) => ({ ...current, [member.id]: { ...detail, ...patch } })); return <article key={member.id} className="rounded-xl border border-slate-200 bg-white p-2.5 shadow-sm"><div className="flex items-center justify-between gap-2"><b className="min-w-0 truncate text-[12px] text-slate-900">{member.name}</b><span className="text-[9px] font-semibold text-slate-400">Pts {detail.discipline}</span></div><div className="mt-2 grid grid-cols-4 gap-1"><AttendanceChoice label="Present" active={detail.present} tone="blue" onClick={() => update({ present: !detail.present })} /><AttendanceChoice label="Time" active={detail.onTime} tone="amber" onClick={() => update({ onTime: !detail.onTime })} /><AttendanceChoice label="Comm." active={detail.communicated} tone="green" onClick={() => update({ communicated: !detail.communicated })} /><AttendanceChoice label="Disc." active={Boolean(detail.discipline)} tone="rose" onClick={() => update({ discipline: detail.discipline ? 0 : 1 })} /></div></article>; })}
+          {visibleAttendanceMembers.map((member) => { const detail = attendanceDetails[member.id] ?? emptyDetail; const update = (patch: Partial<typeof detail>) => setAttendanceDetails((current) => ({ ...current, [member.id]: { ...detail, ...patch } })); return <article key={member.id} className="rounded-xl border border-slate-200 bg-white p-2.5 shadow-sm"><div className="flex items-center justify-between gap-2"><b className="min-w-0 truncate text-[12px] text-slate-900">{member.name}</b>{detail.excused || permits.has(member.id) ? <span className="ml-auto rounded-full bg-emerald-50 px-2 py-1 text-[10px] font-bold text-emerald-800">Permit</span> : null}<span className="text-[9px] font-semibold text-slate-400">Pts {detail.discipline}</span></div><div className="mt-2 grid grid-cols-4 gap-1"><AttendanceChoice label="Present" active={detail.present} tone="blue" onClick={() => update({ present: !detail.present })} /><AttendanceChoice label="Time" active={detail.onTime} tone="amber" onClick={() => update({ onTime: !detail.onTime })} /><AttendanceChoice label="Comm." active={detail.communicated} tone="green" onClick={() => update({ communicated: !detail.communicated })} /><AttendanceChoice label="Disc." active={Boolean(detail.discipline)} tone="rose" onClick={() => update({ discipline: detail.discipline ? 0 : 1 })} /></div></article>; })}
           {!visibleAttendanceMembers.length ? <p className="py-6 text-center text-xs text-slate-500">No members found.</p> : null}
         </div>
         <p className="text-[11px] text-slate-500">{attendanceMembers.length} members included in this session.</p>
         </div>
         <div className="flex gap-1.5 border-t border-slate-200 bg-white p-2"><button type="button" onClick={() => setOpenAttendance(false)} className="flex-1 rounded-lg border border-slate-400 bg-white py-2 text-[11px] font-semibold text-slate-600">Close</button><button disabled={busy || !data.capabilities.complete_attendance} onClick={() => void saveAttendance(true)} className="flex-[1.5] rounded-lg bg-emerald-600 py-2 text-[11px] font-bold text-white disabled:opacity-40"><CheckCircle2 className="mr-1 inline size-3" />Complete Session</button><button disabled={busy || !data.capabilities.mark_attendance} onClick={() => void saveAttendance(false)} className="flex-[1.3] rounded-lg bg-blue-600 py-2 text-[11px] font-bold text-white disabled:opacity-40"><Save className="mr-1 inline size-3" />Save Changes</button></div>
       </div></div> : null}
-      <div className="space-y-2">{data.attendance.map((item) => <article key={`${item.date}-${item.session_type}`} className="relative rounded-2xl border border-slate-200 bg-white p-3.5"><div className="flex justify-between gap-2"><div><b className="text-sm">{item.session_type}</b><p className="mt-0.5 text-xs text-slate-500">{item.date} · {item.records.filter((record) => record.status === "present").length}/{item.records.length} present</p></div><span className={`h-fit rounded-full px-2 py-0.5 text-[10px] font-bold ${item.completed ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700"}`}>{item.completed ? "Completed" : "Draft"}</span></div>
-        {!item.completed && (data.capabilities.mark_attendance || data.capabilities.complete_attendance) ? (
-          <button type="button" disabled={busy} aria-label={`Resume ${item.session_type} on ${item.date}`}
-            onClick={() => openSession(item)}
-            className="mt-2 text-xs font-bold text-blue-700 after:absolute after:inset-0 after:rounded-2xl">
-            Resume session
-          </button>
-        ) : null}
-      </article>)}{!data.attendance.length ? <Empty icon={<Users />} text="No attendance sessions yet." /> : null}</div>
     </> : <>
       {(data.capabilities.record_discipline || data.capabilities.complete_discipline) ? <button onClick={() => setOpenDiscipline((value) => !value)} className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3 py-2 text-xs font-bold text-white"><Plus className="size-4" />{openDiscipline ? "Close discipline form" : "Record discipline"}</button> : null}
       {openDiscipline ? <div className="space-y-3 rounded-2xl border border-blue-100 bg-blue-50/40 p-3.5"><input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Discipline session title" className="w-full rounded-xl border border-slate-200 bg-white p-2 text-sm" /><select value={attendanceKey} onChange={(event) => setAttendanceKey(event.target.value)} className="w-full rounded-xl border border-slate-200 bg-white p-2 text-sm"><option value="">Select completed attendance</option>{completedAttendance.map((item) => <option key={`${item.date}|${item.session_type}`} value={`${item.date}|${item.session_type}`}>{item.date} — {item.session_type}</option>)}</select>{currentAttendance ? <div className="max-h-64 space-y-2 overflow-y-auto rounded-xl bg-white p-2">{currentAttendance.records.filter((item) => item.status === "present").map((item) => <div key={item.user_id} className="border-b border-slate-100 py-2 last:border-0"><b className="block text-sm">{item.user_name}</b><div className="mt-1 flex gap-2"><select value={behaviour[item.user_id] ?? "good"} onChange={(event) => setBehaviour((current) => ({ ...current, [item.user_id]: event.target.value as "good" | "bad" }))} className="rounded-lg border border-slate-200 p-1 text-xs"><option value="good">Good</option><option value="bad">Needs follow-up</option></select><input value={notes[item.user_id] ?? ""} onChange={(event) => setNotes((current) => ({ ...current, [item.user_id]: event.target.value }))} placeholder="Note (optional)" className="min-w-0 flex-1 rounded-lg border border-slate-200 px-2 text-xs" /></div></div>)}</div> : null}<div className="flex gap-2"><button disabled={busy || !data.capabilities.record_discipline} onClick={() => void saveDiscipline(false)} className="flex-1 rounded-xl border border-blue-200 bg-white py-2 text-xs font-bold text-blue-700 disabled:opacity-40">Save</button><button disabled={busy || !data.capabilities.complete_discipline} onClick={() => void saveDiscipline(true)} className="flex-1 rounded-xl bg-emerald-600 py-2 text-xs font-bold text-white disabled:opacity-40">Complete</button></div></div> : null}
-      <div className="space-y-2">{data.records.map((item) => <article key={item.id} className="rounded-2xl border border-slate-200 bg-white p-3.5"><div className="flex justify-between gap-2"><div><b className="text-sm">{item.user_name}</b><p className="mt-0.5 text-xs text-slate-500">{item.title} · {item.date}</p></div><span className={`h-fit rounded-full px-2 py-0.5 text-[10px] font-bold ${item.status === "resolved" ? "bg-emerald-100 text-emerald-700" : item.type === "positive" ? "bg-blue-100 text-blue-700" : "bg-amber-100 text-amber-700"}`}>{item.status === "resolved" ? "Resolved" : item.type === "positive" ? "Good" : "Open"}</span></div>{item.description ? <p className="mt-2 text-xs text-slate-600">{item.description}</p> : null}{item.status !== "resolved" && data.capabilities.resolve_discipline ? <button disabled={busy} onClick={() => void onResolve(item.id, "Resolved from mobile app.")} className="mt-2 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-700 disabled:opacity-50">Resolve</button> : null}</article>)}{!data.records.length ? <Empty icon={<ClipboardCheck />} text="No discipline records yet." /> : null}</div>
+      <DisciplineHistory data={data} busy={busy} onSave={onSave} />
     </>}
   </div>;
 }
 
 function Empty({ icon, text }: { icon: React.ReactNode; text: string }) { return <div className="grid place-items-center gap-2 rounded-2xl border border-dashed border-slate-200 py-9 text-sm text-slate-500"><span className="text-slate-300">{icon}</span>{text}</div>; }
 
-
-function Toggle({ label, checked, onClick }: { label: string; checked: boolean; onClick: () => void }) { return <button type="button" onClick={onClick} className={`rounded-lg px-1.5 py-2 ${checked ? "bg-emerald-100 text-emerald-700" : "bg-slate-100 text-slate-500"}`}>{label}<span className="ml-1">{checked ? "On" : "Off"}</span></button>; }
 
 function AttendanceChoice({ label, active, tone, onClick }: { label: string; active: boolean; tone: "blue" | "amber" | "rose" | "green"; onClick: () => void }) {
   const tones = {
@@ -192,35 +170,261 @@ function ProbationScore({ label, rate, detail }: { label: string; rate: number; 
   return <div className={`rounded-lg border px-2 py-1.5 ${good ? "border-emerald-100 bg-emerald-50" : "border-rose-100 bg-rose-50"}`}><div className="flex items-center justify-between gap-2"><span className="text-[11px] font-semibold text-slate-600">{label}</span><b className={`text-xs ${good ? "text-emerald-700" : "text-rose-700"}`}>{rate}%</b></div><p className="mt-0.5 text-[10px] text-slate-500">{detail}</p></div>;
 }
 
-function MobileDisciplineNav({ active, onNavigate, data }: { active: "overview" | "attendance" | "permission" | "records" | "plans" | "settings" | "probation"; onNavigate: (section: "overview" | "attendance" | "permission" | "records" | "plans" | "settings" | "probation") => void; data: MobileDisciplineData }) { const items = [{ id: "overview" as const, label: "Overview", Icon: BarChart3 }, { id: "attendance" as const, label: "Attendance", Icon: CalendarCheck }, { id: "permission" as const, label: "Requests", Icon: ClipboardCheck }, { id: "records" as const, label: "Records", Icon: ClipboardCheck }, { id: "plans" as const, label: "Plans", Icon: ListTodo }, { id: "settings" as const, label: "Settings", Icon: Settings }, { id: "probation" as const, label: "Probation", Icon: UserRoundCheck }]; return <nav aria-label="Discipline navigation" className="grid grid-cols-4 gap-1 rounded-2xl bg-slate-200/70 p-1">{items.filter((item) => item.id !== "probation" || data.capabilities.view_probation).map(({ id, label, Icon }) => <button key={id} type="button" onClick={() => onNavigate(id)} className={`inline-flex min-h-14 flex-col items-center justify-center gap-1 rounded-xl px-1 text-[10px] font-semibold ${active === id ? "bg-blue-700 text-white shadow-sm" : "text-slate-700"}`}><Icon className="size-4" />{label}</button>)}</nav>; }
+type DisciplineSection = "attendance" | "permission" | "records" | "probation";
+type DisciplineNavigation = {
+  data: MobileDisciplineData;
+  onNavigate: (section: DisciplineSection) => void;
+};
 
-function MobileDisciplineSettings({ data, busy, settings, setSettings, onSave, onBack }: { data: MobileDisciplineData; busy: boolean; settings: Record<number, { attendance: boolean; discipline: boolean; permission: boolean }>; setSettings: React.Dispatch<React.SetStateAction<Record<number, { attendance: boolean; discipline: boolean; permission: boolean }>>>; onSave: () => Promise<void>; onBack: () => void }) {
-  const [module, setModule] = useState<"attendance" | "discipline" | "permission">("attendance");
+function MobileDisciplineNav({ active, onNavigate, data }: DisciplineNavigation & { active: DisciplineSection }) {
+  const items = [
+    { id: "attendance", label: "Attendance" },
+    { id: "permission", label: "Permissions" },
+    { id: "records", label: "Discipline" },
+    { id: "probation", label: "Probation" },
+  ] as const;
+  const visible = items.filter((item) => item.id !== "probation" || data.capabilities.view_probation);
+  const tab = (current: boolean) => `flex min-h-12 items-center justify-center gap-1 border-b-2 text-xs font-semibold min-[400px]:text-sm ${current ? "border-blue-600 text-blue-700" : "border-transparent text-slate-600"}`;
+  return (
+    <nav aria-label="Discipline navigation" className="mb-4 rounded-2xl border border-slate-200 bg-white px-2 shadow-sm">
+      <div className="flex justify-around gap-1">
+        {visible.map(({ id, label }) => (
+          <button key={id} type="button" onClick={() => onNavigate(id)}
+            aria-current={active === id ? "page" : undefined} className={tab(active === id)}>
+            {label}
+          </button>
+        ))}
+      </div>
+    </nav>
+  );
+}
+
+
+type AttendanceSession = MobileDisciplineData["attendance"][number];
+
+function DisciplineHistory({ data, busy, onSave }: Pick<Props, "busy" | "onSave"> & { data: MobileDisciplineData }) {
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const recent = groupDisciplineRecords(data.records, (record) => record.date);
+  const states = new Map(data.sessions.map((session) => [session.date + "__" + session.title, session]));
+
+  return (
+    <section className="grid gap-3 text-blue-950">
+      <h2 className="text-base font-bold tracking-tight">Recent discipline sessions</h2>
+      {!recent.length && <Empty icon={<ClipboardCheck />} text="No discipline records yet." />}
+      {recent.map((session) => {
+        const { key, good, bad, percent } = session;
+        const open = expanded === key;
+        const state = states.get(key);
+        const target = { date: session.date, title: session.title };
+        function deleteSession() {
+          const count = session.records.length;
+          if (!window.confirm(`Delete the entire session "${session.title}" on ${session.date} and all ${count} member record${count === 1 ? "" : "s"}? This cannot be undone.`)) return;
+          void onSave({ ...target, action: "delete-session", ids: session.records.map((record) => record.id) });
+        }
+        const date = new Date(session.date + "T00:00:00Z");
+        return (
+          <article key={key} className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <button type="button" aria-expanded={open} onClick={() => setExpanded(open ? null : key)}
+              className="block w-full p-3.5 text-left hover:bg-slate-50">
+              <span className="flex items-center gap-2">
+                <span className="flex min-w-0 flex-1 items-center justify-between gap-2">
+                  <span className="min-w-0 text-sm font-bold wrap-anywhere">{session.title}</span>
+                  <time dateTime={session.date} className="shrink-0 whitespace-nowrap text-xs text-slate-600">
+                    {date.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })}
+                  </time>
+                </span>
+                <span className={`shrink-0 rounded-full px-2 py-1 text-[11px] font-bold ${state?.completed ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-800"}`}>
+                  {state?.completed ? "Completed" : "Draft"}
+                </span>
+                <ChevronDown aria-hidden className={`size-4 shrink-0 text-slate-500 ${open ? "rotate-180" : ""}`} />
+              </span>
+            </button>
+            <div className="mx-3.5 flex items-center justify-between gap-2 border-t border-slate-100 py-1">
+              <div className="flex flex-wrap gap-x-3 gap-y-1 py-2 text-xs font-semibold">
+                <span className="text-emerald-700">{good} good</span>
+                <span className="text-rose-700">{bad} bad</span>
+                <span className="text-blue-700">{percent}% good behavior</span>
+              </div>
+              {data.capabilities.delete_discipline && (
+                <button type="button" disabled={busy} onClick={deleteSession}
+                  aria-label={`Delete session ${session.title} on ${session.date}`}
+                  className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1 rounded-xl text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50">
+                  Delete
+                </button>
+              )}
+            </div>
+            {open && (
+              <div className="divide-y divide-slate-100 border-t border-slate-200 px-3.5">
+                {session.records.map((item) => (
+                  <div key={item.id} className="py-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <b className="min-w-0 flex-1 text-sm wrap-anywhere">{item.user_name}</b>
+                      <span className="text-xs font-semibold text-slate-600">{item.status === "resolved" ? "Resolved" : item.type === "positive" ? "Good" : "Open"}</span>
+                    </div>
+                    {item.description && item.description !== "Good" && <p className="mt-1 text-xs text-slate-600 wrap-anywhere">{item.description}</p>}
+                  </div>
+                ))}
+              </div>
+            )}
+          </article>
+        );
+      })}
+    </section>
+  );
+}
+
+type AttendanceRecord = AttendanceSession["records"][number];
+
+const attendanceLabels = {
+  present: ["On time", "text-blue-700"],
+  late: ["Late", "text-amber-700"],
+  absent: ["Absent", "text-rose-700"],
+  permit: ["Permit", "text-emerald-700"],
+} as const;
+
+function attendanceStatus(record: AttendanceRecord, permitted: boolean): keyof typeof attendanceLabels {
+  if (record.status === "present") return record.on_time ? "present" : "late";
+  if (record.status === "late") return "late";
+  return permitted ? "permit" : "absent";
+}
+
+function AttendanceDetails({ session, permissions }: { session: AttendanceSession; permissions: PermissionRequestItem[] }) {
+  const approved = useMemo(() => approvedMembers(permissions, session.date), [permissions, session.date]);
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<"all" | "enabled" | "disabled">("all");
-  const valueFor = (member: MobileDisciplineData["members"][number]) => { const current = settings[member.id]; return current ? current[module] : module === "attendance" ? member.include_in_attendance : module === "discipline" ? member.include_in_discipline : member.allow_permission_requests; };
-  const members = data.members.filter((member) => member.name.toLowerCase().includes(query.trim().toLowerCase())).filter((member) => filter === "all" || (filter === "enabled" ? valueFor(member) : !valueFor(member)));
-  const canEdit = module === "attendance" ? data.capabilities.settings_attendance : module === "discipline" ? data.capabilities.settings_discipline : data.capabilities.settings_permissions;
-  const setMany = (checked: boolean) => setSettings((current) => { const next = { ...current }; members.forEach((member) => { const base = next[member.id] ?? { attendance: member.include_in_attendance, discipline: member.include_in_discipline, permission: member.allow_permission_requests }; next[member.id] = { ...base, [module]: checked }; }); return next; });
-  const toggle = (member: MobileDisciplineData["members"][number]) => { const current = settings[member.id] ?? { attendance: member.include_in_attendance, discipline: member.include_in_discipline, permission: member.allow_permission_requests }; setSettings((all) => ({ ...all, [member.id]: { ...current, [module]: !valueFor(member) } })); };
-  return <div className="space-y-3"><button type="button" onClick={onBack} className="text-xs font-bold text-blue-700">← Back to Discipline</button><section className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm"><h2 className="text-sm font-bold text-slate-900">Member Module Settings</h2><p className="mt-1 text-[11px] text-slate-500">Choose which members are included in each Discipline feature.</p><div className="mt-3 flex gap-1 overflow-x-auto">{([['attendance', 'Attendance'], ['discipline', 'Discipline'], ['permission', 'Permissions']] as const).map(([id, label]) => <button key={id} type="button" onClick={() => setModule(id)} className={`shrink-0 rounded-lg px-3 py-2 text-[11px] font-bold ${module === id ? "bg-blue-700 text-white" : "bg-slate-100 text-slate-600"}`}>{label}</button>)}</div>{!canEdit ? <p className="mt-2 rounded-lg bg-amber-50 p-2 text-[11px] text-amber-800">You have read-only access to this module.</p> : null}<input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search members..." className="mt-3 w-full rounded-lg border border-slate-200 px-3 py-2 text-xs" /><div className="mt-2 flex gap-1"><button type="button" onClick={() => setFilter("all")} className={`rounded-lg px-2.5 py-1.5 text-[10px] font-bold ${filter === "all" ? "bg-blue-100 text-blue-700" : "bg-slate-100 text-slate-600"}`}>All</button><button type="button" onClick={() => setFilter("enabled")} className={`rounded-lg px-2.5 py-1.5 text-[10px] font-bold ${filter === "enabled" ? "bg-blue-100 text-blue-700" : "bg-slate-100 text-slate-600"}`}>Enabled</button><button type="button" onClick={() => setFilter("disabled")} className={`rounded-lg px-2.5 py-1.5 text-[10px] font-bold ${filter === "disabled" ? "bg-blue-100 text-blue-700" : "bg-slate-100 text-slate-600"}`}>Disabled</button></div><div className="mt-2 flex flex-wrap gap-1.5"><button type="button" disabled={!canEdit || busy} onClick={() => setMany(true)} className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-[10px] font-bold text-slate-700 disabled:opacity-40">Select matching</button><button type="button" disabled={!canEdit || busy} onClick={() => setMany(false)} className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-[10px] font-bold text-slate-700 disabled:opacity-40">Deselect matching</button><span className="self-center text-[10px] text-slate-500">{members.length} shown</span></div></section><div className="max-h-[55vh] space-y-2 overflow-y-auto">{members.map((member) => <button key={member.id} type="button" disabled={!canEdit || busy} onClick={() => toggle(member)} className={`flex w-full items-center justify-between rounded-xl border p-3 text-left ${valueFor(member) ? "border-blue-100 bg-blue-50" : "border-slate-200 bg-white"}`}><span className="text-xs font-semibold text-slate-900">{member.name}</span><span className={`rounded-full px-2 py-1 text-[10px] font-bold ${valueFor(member) ? "bg-emerald-100 text-emerald-700" : "bg-slate-100 text-slate-500"}`}>{valueFor(member) ? "Enabled" : "Disabled"}</span></button>)}{!members.length ? <Empty icon={<Settings />} text="No members match these filters." /> : null}</div><div className="flex gap-2"><button type="button" onClick={onBack} className="flex-1 rounded-xl border border-slate-300 py-2.5 text-xs font-bold text-slate-600">Cancel</button><button type="button" disabled={busy || !canEdit} onClick={() => void onSave()} className="flex-1 rounded-xl bg-blue-600 py-2.5 text-xs font-bold text-white disabled:opacity-40">{busy ? "Saving…" : "Save changes"}</button></div></div>;
+  const [filter, setFilter] = useState<keyof typeof attendanceLabels | null>(null);
+  const counts = { present: 0, late: 0, absent: 0, permit: 0 };
+  const search = query.trim().toLowerCase();
+  const matches = session.records.map((record) => {
+    const permitted = record.status === "excused" || approved.has(record.user_id);
+    const status = attendanceStatus(record, permitted);
+    // Approved members can still attend. Count the permit without losing their attendance.
+    if (permitted) counts.permit++;
+    if (status !== "permit") counts[status]++;
+    return { record, status, permitted };
+  }).filter(({ record, status, permitted }) => {
+    const included = filter === "permit" ? permitted : !filter || filter === status;
+    return included && record.user_name.toLowerCase().includes(search);
+  });
+  return (
+    <div className="space-y-2 border-t border-slate-200 bg-white p-2.5">
+      <div className="grid grid-cols-4 gap-1" role="group" aria-label="Filter by attendance">
+        {(Object.keys(counts) as Array<keyof typeof counts>).map((status) => (
+          <button key={status} type="button" aria-pressed={filter === status}
+            onClick={() => setFilter(filter === status ? null : status)}
+            className={`rounded-lg bg-slate-50 text-[11px] font-medium ${filter === status ? "ring-2 ring-blue-500" : ""}`}>
+            {attendanceLabels[status][0]}
+            <b className={`block text-sm ${attendanceLabels[status][1]}`}>{counts[status]}</b>
+          </button>
+        ))}
+      </div>
+      <MobileSearch label="Search members" value={query} onChange={setQuery} />
+      <ul className="max-h-[42dvh] divide-y divide-slate-100 overflow-y-auto px-1">
+        {matches.map(({ record, status, permitted }) => {
+          const [label, tone] = attendanceLabels[status];
+          return (
+            <li key={record.user_id} className="py-2">
+              <div className="flex justify-between gap-2 text-xs font-semibold">
+                <span className="wrap-anywhere">{record.user_name}</span>
+                <span className={`shrink-0 ${tone}`}>{permitted && status !== "permit" && <span className="text-emerald-700">Permit &middot; </span>}{label}{label === "Late" && record.late_minutes > 0 ? ` (${record.late_minutes} min)` : ""}</span>
+              </div>
+              <p className="mt-1 text-[11px] text-slate-600">{record.communicated ? "Communicated" : "No communication"} &middot; Discipline points {record.discipline_points}</p>
+              {record.notes && <p className="mt-1 text-xs wrap-anywhere">{record.notes}</p>}
+            </li>
+          );
+        })}
+        {!matches.length && <li className="py-3 text-center text-xs text-slate-500">No members found.</li>}
+      </ul>
+    </div>
+  );
 }
 
-function MobileDisciplineOverview({ data, onNavigate }: { data: MobileDisciplineData; onNavigate: (section: "overview" | "attendance" | "permission" | "records" | "plans" | "settings" | "probation") => void }) {
-  const cards = [{ label: "Permission Requests", value: data.overview.permission_requests, tone: "indigo", section: "permission" as const }, { label: "Attendance Rate", value: `${data.overview.attendance_rate}%`, tone: "blue", section: "attendance" as const }, { label: "Communication Rate", value: `${data.overview.communication_rate}%`, tone: "cyan", section: "attendance" as const }, { label: "Good Behavior Rate", value: `${data.overview.discipline_rate}%`, tone: "green", section: "records" as const }];
-  return <div className="space-y-4"><div className="grid grid-cols-2 gap-2">{cards.map((card) => <button key={card.label} type="button" onClick={() => onNavigate(card.section)} className="rounded-2xl border border-slate-200 bg-white p-3 text-left shadow-sm"><p className="text-[10px] font-semibold text-slate-500">{card.label}</p><p className="mt-1 text-2xl font-extrabold text-blue-700">{card.value}</p><p className="mt-1 text-[10px] text-slate-400">{data.overview.performance_period}</p></button>)}</div><div className="grid gap-2 sm:grid-cols-3"><OverviewShortcut title="Attendance Management" onClick={() => onNavigate("attendance")} /><OverviewShortcut title="Permission Requests" onClick={() => onNavigate("permission")} /><OverviewShortcut title="Discipline Records" onClick={() => onNavigate("records")} /></div><section className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm"><h2 className="text-sm font-bold text-slate-900">Recent Attendance Sessions</h2><div className="mt-2 grid gap-2">{data.attendance.slice(0, 5).map((item) => <button key={`${item.date}-${item.session_type}`} type="button" onClick={() => onNavigate("attendance")} className="flex items-center justify-between gap-2 rounded-xl border border-slate-100 p-2.5 text-left"><span><b className="block text-xs">{item.session_type}</b><span className="text-[11px] text-slate-500">{item.date} · {item.records.filter((record) => ["present", "late"].includes(record.status)).length} present</span></span><span className={`rounded-full px-2 py-1 text-[10px] font-bold ${item.completed ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700"}`}>{item.completed ? "Completed" : "In progress"}</span></button>)}{!data.attendance.length ? <Empty icon={<CalendarCheck />} text="No attendance sessions found." /> : null}</div></section><section className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm"><h2 className="text-sm font-bold text-slate-900">Recent Permission Requests</h2><div className="mt-2 grid gap-2">{data.recent_permissions.map((item) => <button key={item.id} type="button" onClick={() => onNavigate("permission")} className="flex items-start justify-between gap-2 rounded-xl border border-slate-100 p-2.5 text-left"><span><b className="block text-xs">{item.member}</b><span className="text-[11px] text-slate-500">{item.type} · {item.reason}</span></span><span className="rounded-full bg-slate-100 px-2 py-1 text-[10px] font-bold capitalize">{item.status}</span></button>)}{!data.recent_permissions.length ? <p className="text-xs text-slate-500">No permission requests found.</p> : null}</div></section></div>;
+function AttendanceDashboard({ data, busy, draft, onResume, onStart, permissions }: {
+  permissions: PermissionRequestItem[];
+  data: MobileDisciplineData;
+  busy: boolean;
+  draft: AttendanceSession | null;
+  onResume: (item: AttendanceSession) => void;
+  onStart: () => void;
+}) {
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const canEdit = data.capabilities.mark_attendance || data.capabilities.complete_attendance;
+  const drafts = data.attendance.filter((item) => !item.completed);
+  const current = drafts.find((item) => item.date === draft?.date && item.session_type === draft.session_type);
+  const active = current ? draft : drafts[0];
+  const history = data.attendance.filter((item) => item !== (current ?? active));
+  const presentCount = (session: AttendanceSession) => session.records.filter((record) => ["present", "late"].includes(record.status)).length;
+  const present = active ? presentCount(active) : 0;
+  const total = active?.records.length ?? 0;
+  const activeKey = active && active.date + active.session_type;
+  const toggle = (key: string) => setExpanded(expanded === key ? null : key);
+  return (
+    <>
+      <section className="overflow-hidden rounded-2xl border border-[#bed7f7] bg-linear-to-br from-[#cbdfff] via-[#e1eeff] to-[#cbf3ee] text-blue-950 shadow-sm">
+        <div className="p-3">
+          {active && activeKey ? (
+            <>
+              <div className="flex items-center justify-between text-[11px] font-semibold">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-white/80 px-2 py-0.5 text-amber-800">
+                  <span className="size-1.5 rounded-full bg-amber-500" />In progress
+                </span>
+                <time dateTime={active.date}>{new Date(active.date + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })}</time>
+              </div>
+              <h2 className="mt-1.5 text-sm font-bold wrap-anywhere">{active.session_type}</h2>
+              <div className="mt-1 flex items-center gap-2 text-xs font-semibold">
+                <span>{present}/{total} present</span>
+                <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/80">
+                  <div className="h-full rounded-full bg-teal-600" style={{ width: total ? `${100 * present / total}%` : "0%" }} />
+                </div>
+                <b className="text-teal-800">{total ? Math.round(100 * present / total) : 0}%</b>
+              </div>
+            </>
+          ) : <h2 className="text-sm font-bold">No sessions in progress</h2>}
+          {(active || canEdit) && (
+            <div className="mt-2 flex gap-1.5 text-xs font-semibold">
+              {active && canEdit && <button type="button" disabled={busy} onClick={() => onResume(active)}
+                className="flex-1 rounded-xl bg-blue-700 px-2 text-white disabled:opacity-50">Resume</button>}
+              {active && activeKey && <button type="button" aria-expanded={expanded === activeKey} onClick={() => toggle(activeKey)}
+                className="flex-1 rounded-xl bg-white/85 px-1 text-blue-800">{expanded === activeKey ? "Hide details" : "View details"}</button>}
+              {canEdit && <button type="button" disabled={busy} onClick={onStart}
+                className={`inline-flex flex-1 items-center justify-center gap-1 rounded-xl px-1 disabled:opacity-50 ${active ? "bg-white/85 text-blue-800" : "bg-blue-700 text-white"}`}>
+                <Plus className="size-3.5" />New<span className="max-[380px]:sr-only">session</span>
+              </button>}
+            </div>
+          )}
+        </div>
+        {active && expanded === activeKey && <AttendanceDetails permissions={permissions} key={activeKey} session={active} />}
+      </section>
+      {!!history.length && (
+        <section className="grid gap-2 text-blue-950">
+          {history.map((item) => {
+            const key = item.date + item.session_type;
+            const open = expanded === key;
+            const date = new Date(item.date + "T00:00:00Z");
+            return (
+              <article key={key} className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+                <div className="flex items-center gap-1 px-2.5">
+                  <button type="button" aria-expanded={open} onClick={() => toggle(key)}
+                    className="flex min-w-0 flex-1 items-center gap-2 py-2 text-left">
+                    <span className="flex w-9 shrink-0 flex-col items-center rounded-lg bg-blue-50 py-1 text-blue-700">
+                      <span className="text-[10px] leading-3 font-semibold uppercase">{date.toLocaleDateString("en", { month: "short", timeZone: "UTC" })}</span>
+                      <b className="text-sm leading-4">{date.getUTCDate()}</b>
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[13px] font-bold wrap-anywhere">{item.session_type}</span>
+                      <span className="block text-[11px] text-slate-600">{date.getUTCFullYear()} &middot; {presentCount(item)}/{item.records.length} present</span>
+                    </span>
+                    {(item.completed || !canEdit) && <span className={`rounded-full px-2 py-1 text-[10px] font-semibold ${item.completed ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-800"}`}>{item.completed ? "Completed" : "Draft"}</span>}
+                    <ChevronDown aria-hidden className={`size-4 shrink-0 text-slate-500 ${open ? "rotate-180" : ""}`} />
+                  </button>
+                  {!item.completed && canEdit && <button type="button" disabled={busy} onClick={() => onResume(item)}
+                    className="px-1 text-xs font-bold text-blue-700">Resume</button>}
+                </div>
+                {open && <AttendanceDetails permissions={permissions} session={item} />}
+              </article>
+            );
+          })}
+        </section>
+      )}
+    </>
+  );
 }
-
-function OverviewShortcut({ title, onClick }: { title: string; onClick: () => void }) { return <button type="button" onClick={onClick} className="rounded-2xl border border-slate-200 bg-white p-3 text-left text-xs font-bold text-slate-800 shadow-sm hover:border-blue-300">{title}<span className="mt-1 block text-[10px] font-normal text-blue-600">Manage →</span></button>; }
-
-function MobileDisciplinePlans({ data, onBack }: { data: MobileDisciplineData; onBack: () => void }) {
-  const [query, setQuery] = useState("");
-  const [status, setStatus] = useState("all");
-  const plans = data.action_plans.filter((plan) => (!query.trim() || `${plan.title} ${plan.description ?? ""}`.toLowerCase().includes(query.trim().toLowerCase())) && (status === "all" || plan.status === status));
-  const overdue = data.action_plans.filter((plan) => plan.tasks.some((task) => task.deadline && task.deadline < kigaliDateKey() && task.status !== "completed")).length;
-  const dueSoon = data.action_plans.filter((plan) => plan.tasks.some((task) => task.deadline && task.deadline >= kigaliDateKey() && task.deadline <= kigaliDateKey(new Date(Date.now() + 7 * 86400000)) && task.status !== "completed")).length;
-  const todo = data.action_plans.reduce((sum, plan) => sum + plan.tasks.filter((task) => task.status !== "completed").length, 0);
-  return <div className="space-y-3"><button type="button" onClick={onBack} className="text-xs font-bold text-blue-700">← Back to Discipline</button><div className="flex items-center justify-between"><h2 className="text-base font-bold text-slate-900">Discipline Action Plans</h2><a href="/admin/action-plans" className="rounded-lg bg-blue-700 px-2.5 py-2 text-[11px] font-bold text-white">Manage</a></div><div className="grid grid-cols-3 gap-2"><PlanMetric label="Overdue" value={overdue} tone="rose" /><PlanMetric label="Due soon" value={dueSoon} tone="amber" /><PlanMetric label="My to do" value={todo} tone="blue" /></div><div className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm"><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search action plans..." className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs" /><select value={status} onChange={(event) => setStatus(event.target.value)} className="mt-2 w-full rounded-lg border border-slate-200 px-3 py-2 text-xs"><option value="all">All statuses</option><option value="pending">Pending</option><option value="in_progress">In progress</option><option value="completed">Completed</option></select></div>{plans.map((plan) => <article key={plan.id} className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm"><div className="flex items-start justify-between gap-2"><div><h3 className="text-sm font-bold text-slate-900">{plan.title}</h3><p className="mt-1 text-[11px] text-slate-500">{plan.description || "No description"}</p></div><span className="rounded-full bg-blue-50 px-2 py-1 text-[10px] font-bold capitalize text-blue-700">{plan.status.replaceAll("_", " ")}</span></div><p className="mt-2 text-[10px] text-slate-500">By {plan.created_by} · Start {plan.start_date} · Completion {plan.due_date} · {plan.tasks.length} tasks</p><div className="mt-2 flex items-center gap-2"><div className="h-2 flex-1 rounded-full bg-slate-100"><div className="h-2 rounded-full bg-blue-600" style={{ width: `${Math.min(plan.progress, 100)}%` }} /></div><b className="text-[11px]">{plan.progress}%</b></div><div className="mt-3 space-y-2">{plan.tasks.map((task) => <div key={task.id} className="rounded-xl bg-slate-50 p-2.5"><div className="flex justify-between gap-2"><b className="text-xs text-slate-800">{task.title}</b><span className="text-[10px] capitalize text-slate-500">{task.priority}</span></div><p className="mt-1 text-[11px] text-slate-500">{task.milestone || "No milestone"} · Deadline {task.deadline || "-"}</p><div className="mt-1 flex justify-between text-[10px] text-slate-500"><span>Budget: {task.budget.toLocaleString()} RWF</span><span>{task.progress}% · {task.status}</span></div></div>)}{!plan.tasks.length ? <p className="text-xs text-slate-500">No tasks created yet.</p> : null}</div></article>)}{!plans.length ? <Empty icon={<ListTodo />} text="No action plans found." /> : null}</div>;
-}
-
-function PlanMetric({ label, value, tone }: { label: string; value: number; tone: "rose" | "amber" | "blue" }) { const colors = { rose: "bg-rose-50 text-rose-700", amber: "bg-amber-50 text-amber-700", blue: "bg-blue-50 text-blue-700" }; return <div className={`rounded-xl p-2.5 ${colors[tone]}`}><p className="text-[10px] font-semibold uppercase">{label}</p><b className="text-xl">{value}</b></div>; }

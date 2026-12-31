@@ -1,8 +1,9 @@
+import { disciplinePeriod } from "@/lib/discipline-history";
 import { DisciplineClient } from "@/components/discipline-client";
 import { getUserPermissionSet, permissionSetHas, requirePageAccess } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { excludeSuperAdminUserWhere } from "@/lib/system-account-rules";
-import { databaseDate, databaseDateKey, kigaliDateKey, kigaliDayBounds } from "@/lib/calendar-date";
+import { databaseDate, kigaliDateKey, kigaliDayBounds } from "@/lib/calendar-date";
 import { getCurrentPeriod } from "@/lib/current-period";
 
 function formatDate(date: Date) {
@@ -16,16 +17,6 @@ function formatDate(date: Date) {
 
 function dateValue(date: Date) {
   return kigaliDateKey(date);
-}
-
-function monthStart() {
-  return `${kigaliDateKey().slice(0, 7)}-01`;
-}
-
-function monthEnd() {
-  const start = databaseDate(monthStart());
-  start.setUTCMonth(start.getUTCMonth() + 1, 0);
-  return databaseDateKey(start);
 }
 
 function yearStart() {
@@ -69,10 +60,11 @@ export default async function DisciplinePage({
   const canViewProbation = permissionSetHas(permissions, "probation", "view");
   const params = await searchParams;
   const period = await getCurrentPeriod();
-  const startDateValue = params.start_date ?? (period.enabled ? period.from : monthStart());
-  const endDateValue = params.end_date ?? (period.enabled ? period.to : monthEnd());
+  const defaults = disciplinePeriod(period);
+  const startDateValue = params.start_date ?? defaults.from;
+  const endDateValue = params.end_date ?? defaults.to;
   const attendanceStartDateValue = params.attendance_start_date ?? (period.enabled ? period.from : yearStart());
-  const attendanceEndDateValue = params.attendance_end_date ?? (period.enabled ? period.to : monthEnd());
+  const attendanceEndDateValue = params.attendance_end_date ?? defaults.to;
   const startDate = kigaliDayBounds(startDateValue).start;
   const endDate = kigaliDayBounds(endDateValue).end;
   const startCalendarDate = databaseDate(startDateValue);

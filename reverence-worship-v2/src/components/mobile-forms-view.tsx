@@ -661,7 +661,7 @@ export function MobileFormsView({
             </div>
             <div className="border-b border-slate-200 bg-slate-50 p-3">
               <p className="text-[10px] font-semibold">Filter by</p>
-              <div className="mt-2 grid grid-cols-[1fr_68px_68px] gap-2">
+              <div className="mt-2 grid grid-cols-[1fr_68px] gap-2">
                 <select className="rounded-lg border border-slate-200 p-2 text-xs">
                   <option>Name</option>
                   <option>Date</option>
@@ -672,9 +672,6 @@ export function MobileFormsView({
                   className="rounded-lg border border-slate-200 text-xs"
                 >
                   ↻ Reset
-                </button>
-                <button className="rounded-lg border border-emerald-200 text-xs text-emerald-700">
-                  ▧ Excel
                 </button>
               </div>
               <p className="mt-3 text-[10px] font-semibold">Name</p>
@@ -2271,7 +2268,6 @@ export function MobileFormsView({
               <div className="flex gap-2">
                 <button className="hidden">☷ Filter by⌄</button>
                 <button className="hidden">↻ Reset</button>
-                <button className="hidden">⇩ Export</button>
               </div>
               <div className="space-y-2">
                 {(reports.length
@@ -2736,7 +2732,6 @@ export function MobileFormsView({
                   )}
                   <div className="flex justify-between border-t pt-3 text-xs font-semibold text-slate-600">
                     <button>▦ &nbsp; View data</button>
-                    <button className="text-blue-600">⇩ &nbsp; Export⌄</button>
                   </div>
                 </div>
               </div>

@@ -1,5 +1,6 @@
 "use client";
 
+import { groupDisciplineRecords } from "@/lib/discipline-history";
 import { DisciplineSettingsPanel } from "@/components/discipline-settings-panel";
 
 import { FormEvent, useEffect, useState } from "react";
@@ -988,32 +989,18 @@ export function DisciplineClient({
     return matchesFrom && matchesTo;
   });
 
-  const disciplineSessions = Array.from(
-    filteredDisciplineRecords
-      .reduce((map, record) => {
-        const key = `${record.createdAtValue}__${record.title}`;
-        const storedSession = disciplineSessionStates.find(
-          (session) => session.sessionDate === record.createdAtValue && session.title === record.title,
-        );
-        const session = map.get(key) ?? {
-          key,
-          date: record.createdAtValue,
-          dateLabel: record.createdAt,
-          title: record.title,
-          attendanceSessionType: storedSession?.attendanceSessionType ?? null,
-          isCompleted: storedSession?.isCompleted ?? false,
-          good: 0,
-          bad: 0,
-          records: [] as DisciplineRecord[],
-        };
-        if (record.type === "positive") session.good += 1;
-        else session.bad += 1;
-        session.records.push(record);
-        map.set(key, session);
-        return map;
-      }, new Map<string, { key: string; date: string; dateLabel: string; title: string; attendanceSessionType: string | null; isCompleted: boolean; good: number; bad: number; records: DisciplineRecord[] }>())
-      .values(),
-  );
+  const disciplineSessions = groupDisciplineRecords(filteredDisciplineRecords, (record) => record.createdAtValue)
+    .map((group) => {
+      const state = disciplineSessionStates.find(
+        (session) => session.sessionDate === group.date && session.title === group.title,
+      );
+      return {
+        ...group,
+        dateLabel: group.records[0].createdAt,
+        attendanceSessionType: state?.attendanceSessionType ?? null,
+        isCompleted: state?.isCompleted ?? false,
+      };
+    });
   const disciplinePageSize = 10;
   const disciplinePageCount = Math.max(1, Math.ceil(disciplineSessions.length / disciplinePageSize));
   const currentDisciplinePage = Math.min(disciplinePage, disciplinePageCount);
@@ -1971,8 +1958,7 @@ export function DisciplineClient({
                     </thead>
                     <tbody>
                       {disciplineSessions.length ? paginatedDisciplineSessions.map((session) => {
-                        const total = session.good + session.bad;
-                        const percent = total ? Math.round((session.good / total) * 100) : 100;
+                        const { percent } = session;
                         const badRecords = session.records.filter((record) => record.type !== "positive");
                         return (
                           <tr key={session.key} className="border-b hover:bg-gray-50">
@@ -2017,8 +2003,7 @@ export function DisciplineClient({
 
               <div className="space-y-3 md:hidden">
                 {disciplineSessions.length ? paginatedDisciplineSessions.map((session) => {
-                  const total = session.good + session.bad;
-                  const percent = total ? Math.round((session.good / total) * 100) : 100;
+                  const { percent } = session;
                   return (
                     <div key={session.key} className="rounded-xl border border-gray-100 bg-white p-4 shadow-sm">
                       <div className="flex items-start justify-between gap-3">

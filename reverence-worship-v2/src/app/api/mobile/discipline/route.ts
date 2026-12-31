@@ -1,6 +1,10 @@
+import { revalidatePath } from "next/cache";
+import { isPeriodDateKey } from "@/lib/current-period-rules";
+import { disciplinePeriod } from "@/lib/discipline-history";
+import { getCurrentPeriod } from "@/lib/current-period";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { databaseDate, databaseDateKey, kigaliDateKey } from "@/lib/calendar-date";
+import { databaseDate, databaseDateKey, kigaliDateKey, kigaliDayBounds } from "@/lib/calendar-date";
 import { isTransientDatabaseError, withDatabaseRetry } from "@/lib/database-retry";
 import { hasPermission } from "@/lib/mobile-access";
 import { getMobileUserPermissions, mobileSession } from "@/lib/mobile-auth";
@@ -36,6 +40,13 @@ const disciplineSchema = z.object({
   })).min(1),
 });
 
+const deleteSchema = z.object({
+  date: z.string().refine(isPeriodDateKey),
+  title: z.string().min(1),
+  action: z.literal("delete-session"),
+  ids: z.array(z.number().int().positive()).min(1),
+});
+
 const resolveSchema = z.object({ action: z.literal("resolve-record"), id: z.number().int().positive(), notes: z.string().trim().max(2000).optional() });
 const settingsSchema = z.object({
   action: z.literal("save-settings"),
@@ -61,6 +72,7 @@ function capabilities(permissions: string[]) {
     complete_attendance: hasPermission(permissions, "discipline", "complete-attendance"),
     record_discipline: hasPermission(permissions, "discipline", "record-discipline"),
     complete_discipline: hasPermission(permissions, "discipline", "complete-discipline"),
+    delete_discipline: hasPermission(permissions, "discipline", "delete-discipline"),
     resolve_discipline: hasPermission(permissions, "discipline", "resolve-discipline"),
     manage_action_plans: hasPermission(permissions, "discipline", "manage-action-plans"),
     view_probation: hasPermission(permissions, "probation", "view"),
@@ -77,14 +89,19 @@ export async function GET(request: Request) {
     const allowed = capabilities(user.permissions);
     if (!allowed.view) return NextResponse.json({ message: "You do not have access to Discipline." }, { status: 403 });
 
+    const { from, to } = disciplinePeriod(await getCurrentPeriod());
     const [members, attendance, sessions, records, actionPlans, probations, recentPermissions] = await withDatabaseRetry(() => Promise.all([
       prisma.user.findMany({
         where: { status: "active", ...excludeSuperAdminUserWhere(), OR: [{ includeInAttendance: true }, { includeInAttendance: null }] },
         orderBy: { name: "asc" }, select: { id: true, name: true, email: true, includeInAttendance: true, includeInDiscipline: true, allowPermissionRequests: true },
       }),
       prisma.attendanceSession.findMany({ orderBy: [{ sessionDate: "desc" }, { sessionType: "asc" }], take: 24, select: { sessionDate: true, sessionType: true, isCompleted: true } }),
-      prisma.disciplineSession.findMany({ orderBy: [{ sessionDate: "desc" }, { title: "asc" }], take: 24, select: { sessionDate: true, title: true, attendanceSessionType: true, isCompleted: true } }),
-      prisma.disciplineRecord.findMany({ orderBy: { createdAt: "desc" }, take: 40, include: { user: { select: { name: true } }, recorder: { select: { name: true } }, resolver: { select: { name: true } } } }),
+      prisma.disciplineSession.findMany({ where: { sessionDate: { gte: databaseDate(from), lte: databaseDate(to) } }, select: { sessionDate: true, title: true, attendanceSessionType: true, isCompleted: true } }),
+      prisma.disciplineRecord.findMany({
+        where: { createdAt: { gte: kigaliDayBounds(from).start, lte: kigaliDayBounds(to).end } },
+        orderBy: { createdAt: "desc" },
+        include: { user: { select: { name: true } }, recorder: { select: { name: true } }, resolver: { select: { name: true } } },
+      }),
       allowed.manage_action_plans ? prisma.actionPlan.findMany({ where: { department: "discipline" }, orderBy: { dueDate: "asc" }, take: 30, include: { creator: { select: { name: true } }, tasks: { orderBy: { deadline: "asc" }, select: { id: true, taskName: true, activity: true, targetMilestone: true, estimatedBudget: true, startDate: true, deadline: true, priority: true, progress: true, status: true } } } }) : Promise.resolve([]),
       allowed.view_probation ? prisma.probation.findMany({ where: { state: { in: ["active", "extended"] } }, orderBy: { currentExpectedEndDate: "asc" }, take: 30, include: { member: { select: { name: true } }, assignedAdmin: { select: { name: true } } } }) : Promise.resolve([]),
       prisma.permissionRequest.findMany({ orderBy: { createdAt: "desc" }, take: 5, select: { id: true, type: true, reason: true, status: true, createdAt: true, user: { select: { name: true } } } }),
@@ -103,7 +120,7 @@ export async function GET(request: Request) {
       members: members.map((member) => ({ id: member.id, name: member.name, email: member.email, include_in_attendance: member.includeInAttendance ?? true, include_in_discipline: member.includeInDiscipline ?? true, allow_permission_requests: member.allowPermissionRequests ?? true })),
       attendance: attendance.map((item) => ({ date: databaseDateKey(item.sessionDate), session_type: item.sessionType, completed: item.isCompleted, records: attendanceRows.filter((record) => databaseDateKey(record.sessionDate) === databaseDateKey(item.sessionDate) && record.sessionType === item.sessionType).map((record) => ({ id: record.id, user_id: record.userId, user_name: record.user.name, status: record.status, on_time: record.onTime, communicated: record.communicated, discipline_points: record.disciplinePoints, late_minutes: record.lateMinutes, notes: record.notes })) })),
       sessions: sessions.map((item) => ({ date: databaseDateKey(item.sessionDate), title: item.title, attendance_session_type: item.attendanceSessionType, completed: item.isCompleted })),
-      records: records.map((item) => ({ id: item.id, user_id: item.userId, user_name: item.user.name, title: item.title, description: item.description, points: item.points, type: item.type, status: item.status, date: databaseDateKey(item.createdAt), recorded_by: item.recorder?.name ?? null, resolved_by: item.resolver?.name ?? null, resolved_at: item.resolvedAt?.toISOString() ?? null, resolved_notes: item.resolvedNotes })),
+      records: records.map((item) => ({ id: item.id, user_id: item.userId, user_name: item.user.name, title: item.title, description: item.description, points: item.points, type: item.type, status: item.status, date: kigaliDateKey(item.createdAt), recorded_by: item.recorder?.name ?? null, resolved_by: item.resolver?.name ?? null, resolved_at: item.resolvedAt?.toISOString() ?? null, resolved_notes: item.resolvedNotes })),
       action_plans: actionPlans.map((item) => ({ id: item.id, title: item.title, description: item.description, start_date: databaseDateKey(item.startDate), due_date: databaseDateKey(item.dueDate), status: item.status, priority: item.priority, progress: item.progress, created_by: item.creator?.name ?? "System", created_at: databaseDateKey(item.createdAt), tasks: item.tasks.map((task) => ({ id: task.id, title: task.activity || task.taskName, milestone: task.targetMilestone, budget: Number(task.estimatedBudget ?? 0), start_date: task.startDate ? databaseDateKey(task.startDate) : null, deadline: task.deadline ? databaseDateKey(task.deadline) : null, priority: task.priority, progress: task.progress, status: task.status })) })),
       probations: probations.map((item) => { const dates = probationDateSummary(item.currentExpectedEndDate); const monitoring = probationMonitoring.get(item.id); return { id: item.id, member: item.member.name, assigned_admin: item.assignedAdmin.name, state: item.state, start_date: databaseDateKey(item.originalStartDate), expected_end_date: databaseDateKey(item.currentExpectedEndDate), days_remaining: dates.daysRemaining, overdue: dates.isOverdue, summary: item.memberVisibleSummary, monitoring: monitoring ? { attendance: monitoring.attendance, communication: monitoring.communication, discipline: monitoring.discipline, permissions: monitoring.permissions, needs_attention: monitoring.needsAttention, attention_reasons: monitoring.attentionReasons } : null }; }),
     }, { headers: { "Cache-Control": "no-store" } });
@@ -121,6 +138,27 @@ export async function POST(request: Request) {
     const attendance = attendanceSchema.safeParse(body);
     const discipline = disciplineSchema.safeParse(body);
     const allowed = capabilities(user.permissions);
+
+    const deletion = deleteSchema.safeParse(body);
+    if (deletion.success) {
+      if (!allowed.view || !allowed.delete_discipline) {
+        return NextResponse.json({ message: "You cannot delete discipline records." }, { status: 403 });
+      }
+      const target = deletion.data;
+      const { start, end } = kigaliDayBounds(target.date);
+      const where = { title: target.title, createdAt: { gte: start, lte: end } };
+      const deleted = await prisma.$transaction(async (tx) => {
+        const rows = await tx.disciplineRecord.findMany({ where, select: { id: true } });
+        const ids = new Set(target.ids);
+        if (rows.length !== ids.size || !rows.every((row) => ids.has(row.id))) return false;
+        await tx.disciplineRecord.deleteMany({ where: { ...where, id: { in: target.ids } } });
+        await tx.disciplineSession.deleteMany({ where: { sessionDate: databaseDate(target.date), title: target.title } });
+        return true;
+      }, { isolationLevel: "Serializable" });
+      if (!deleted) return NextResponse.json({ message: "This session changed. Refresh before deleting." }, { status: 409 });
+      revalidatePath("/admin/discipline");
+      return NextResponse.json({ ok: true });
+    }
 
     if (attendance.success) {
       const data = attendance.data;

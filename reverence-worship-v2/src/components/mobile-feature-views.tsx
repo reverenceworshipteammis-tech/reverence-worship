@@ -2132,12 +2132,6 @@ function MobilePartnersManagement({
           />
         </label>
       </div>
-      <button
-        type="button"
-        className="w-full rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white"
-      >
-        ▣ Export Excel
-      </button>
       <div className="grid grid-cols-2 gap-2">
         <FinanceMetric
           label="Total Partners"
@@ -2707,12 +2701,6 @@ function MobileContributionManagement({ data }: { data: AdminFinanceData }) {
         </div>
 
         <div className="flex justify-end gap-2">
-          <button
-            className="hidden flex h-9 w-9 items-center justify-center rounded-full bg-emerald-600 text-[0px] text-white shadow-sm"
-            aria-label="Export contributions"
-          >
-            <Receipt size={16} />▧
-          </button>
           <button
             className="hidden flex h-9 w-9 items-center justify-center rounded-full bg-blue-600 text-[0px] text-white shadow-sm"
             aria-label="Record payment"

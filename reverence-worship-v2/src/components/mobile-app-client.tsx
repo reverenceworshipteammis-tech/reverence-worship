@@ -909,29 +909,6 @@ export function MobileAppClient() {
     }
   }
 
-  async function resolveDiscipline(id: number, notes: string) {
-    setDisciplineBusy(true);
-    setError("");
-    try {
-      await request("/api/mobile/discipline", {
-        method: "PATCH",
-        body: JSON.stringify({ action: "resolve-record", id, notes }),
-      });
-      const data = await request("/api/mobile/discipline");
-      setDisciplineData(data);
-      return true;
-    } catch (reason) {
-      setError(
-        reason instanceof Error
-          ? reason.message
-          : "Unable to resolve this record.",
-      );
-      return false;
-    } finally {
-      setDisciplineBusy(false);
-    }
-  }
-
   async function createAnnouncement(data: {
     title: string;
     content: string;
@@ -1622,6 +1599,22 @@ export function MobileAppClient() {
     profile: "Profile",
   };
 
+  const permissionView = features.permission ? (
+    <MobilePermissionView
+      currentUserId={user.id}
+      permissions={permissionCaps}
+      users={permissionUsers}
+      items={permissions}
+      busy={permissionBusy}
+      onSave={savePermission}
+      onApprove={approvePermission}
+      onReject={rejectPermission}
+      onDelete={deletePermission}
+    />
+  ) : (
+    <p className="text-sm text-slate-600">You do not have access to permission requests.</p>
+  );
+
   function navigateFromMenu(nextTab: Tab) {
     setTab(nextTab);
     setMenuOpen(false);
@@ -1744,27 +1737,15 @@ export function MobileAppClient() {
             />
           ) : null}
 
-          {tab === "permission" ? (
-            <MobilePermissionView
-              currentUserId={user.id}
-              permissions={permissionCaps}
-              users={permissionUsers}
-              items={permissions}
-              busy={permissionBusy}
-              onSave={savePermission}
-              onApprove={approvePermission}
-              onReject={rejectPermission}
-              onDelete={deletePermission}
-            />
-          ) : null}
+          {tab === "permission" ? permissionView : null}
 
           {tab === "discipline" ? (
             <MobileDisciplineView
               data={disciplineData}
               busy={disciplineBusy}
               onSave={saveDiscipline}
-              onResolve={resolveDiscipline}
-              onOpenPermissions={() => setTab("permission")}
+              permissions={permissions}
+              permissionView={permissionView}
             />
           ) : null}
 

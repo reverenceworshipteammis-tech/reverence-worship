@@ -64,7 +64,8 @@ export function MobilePermissionView({
   onReject,
   onDelete,
 }: Props) {
-  const [scope, setScope] = useState<"all" | "mine">(permissions.view_all ? "all" : "mine");
+  // Permissions may load after mount. scopedItems restricts access until view_all is granted.
+  const [scope, setScope] = useState<"all" | "mine">("all");
   const [statusFilter, setStatusFilter] = useState<"all" | "pending" | "approved" | "rejected">("all");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
