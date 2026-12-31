@@ -4,9 +4,12 @@ import dynamic from "next/dynamic";
 import Image from "next/image";
 import { type PointerEvent as ReactPointerEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  BadgeCheck,
   BarChart3,
   Bell,
+  BriefcaseBusiness,
   BookOpen,
+  CalendarDays,
   ChevronDown,
   ChevronRight,
   ClipboardList,
@@ -16,11 +19,14 @@ import {
   FileText,
   Gauge,
   Gavel,
+  GraduationCap,
+  Home,
   ListMusic,
   MailOpen,
+  MapPin,
+  Mars,
   Users,
   HandCoins,
-  Home,
   LoaderCircle,
   LogOut,
   Megaphone,
@@ -28,11 +34,14 @@ import {
   MessageCircle,
   Music,
   Paperclip,
-  LayoutGrid,
+  Phone,
   Send,
+  ShieldCheck,
+  User,
   UserCheck,
   UserRound,
   X,
+  type LucideIcon,
 } from "lucide-react";
 import {
   MobileAnnouncementsView,
@@ -76,6 +85,8 @@ import {
   type MobilePermissionCapabilities,
   type MobileRole,
 } from "@/lib/mobile-access";
+import { educationLevelLabel } from "@/lib/education-rules";
+import { membershipTypeLabel } from "@/lib/membership-types";
 
 const BibleReader = dynamic(
   () =>
@@ -97,6 +108,20 @@ type MobileUser = {
   id: number;
   name: string;
   email: string;
+  phone?: string | null;
+  date_of_birth?: string | null;
+  gender?: string | null;
+  marital_status?: string | null;
+  membership_type?: string | null;
+  occupation?: string | null;
+  highest_education_level?: string | null;
+  education_field_of_study?: string | null;
+  province?: string | null;
+  district?: string | null;
+  sector?: string | null;
+  cell?: string | null;
+  village?: string | null;
+  avatar_url?: string | null;
   roles?: MobileRole[];
   permissions?: string[];
   is_parent?: boolean;
@@ -1882,7 +1907,6 @@ export function MobileAppClient() {
           {tab === "profile" ? (
             <ProfileView
               user={user}
-              notices={notices}
               pushStatus={pushStatus}
               pushBusy={pushBusy}
               onEnablePush={enablePush}
@@ -2124,7 +2148,7 @@ function HomeView({
     features.bible
       ? {
           icon: <BookOpen />,
-          label: "Read Bible",
+          label: "Bible",
           click: () => onNavigate("bible"),
         }
       : null,
@@ -2630,7 +2654,7 @@ function MobileMenu({
   if (features.family && !features.socialDpt)
     entries.push({ label: "My Family", icon: <Home />, tab: "social" });
   if (features.bible)
-    entries.push({ label: "Read Bible", icon: <BookOpen />, tab: "bible" });
+    entries.push({ label: "Bible", icon: <BookOpen />, tab: "bible" });
   if (features.forms && !features.intercessionDpt)
     entries.push({ label: "Forms", icon: <FileText />, tab: "forms" });
   if ((features.playlists || features.managePlaylists) && !features.musicDpt)
@@ -2646,22 +2670,20 @@ function MobileMenu({
       tab: "announcements",
     });
   entries.push({
-    label: "Community Chat",
+    label: "Chat",
     icon: <MessageCircle />,
     tab: "community",
   });
   if (features.permission)
     entries.push({
-      label: features.disciplineDpt
-        ? "Permission Requests"
-        : "Permission Request",
+      label: "Permission",
       icon: <MailOpen />,
       tab: "permission",
       badge: features.disciplineDpt ? pendingPermissionsCount : undefined,
     });
   if (features.parent)
     entries.push({
-      label: "Parent Dashboard",
+      label: "Parent",
       icon: <UserCheck />,
       href: "/admin/parent",
     });
@@ -2669,19 +2691,19 @@ function MobileMenu({
     entries.push({ label: "User Management", icon: <Users />, tab: "users" });
   if (features.musicDpt)
     entries.push({
-      label: "Music and Evangelism DPT",
+      label: "Music",
       icon: <Music />,
       tab: "music",
     });
   if (features.intercessionDpt)
     entries.push({
-      label: "Intercession & Spiritual DPT",
+      label: "Spiritual DPT",
       icon: <HandCoins />,
       tab: "forms",
     });
   if (features.socialDpt)
     entries.push({
-      label: "Social Fellowship DPT",
+      label: "Social DPT",
       icon: <ClipboardList />,
       tab: "social",
     });
@@ -2699,19 +2721,6 @@ function MobileMenu({
     });
   if (features.settings)
     entries.push({ label: "Settings", icon: <UserRound />, tab: "settings" });
-  if (
-    features.hasAdminWorkspace ||
-    features.parent ||
-    features.family ||
-    features.playlists ||
-    features.contributions ||
-    features.forms
-  )
-    entries.push({
-      label: "Role workspace",
-      icon: <LayoutGrid />,
-      tab: "workspace",
-    });
   entries.push({ label: "My profile", icon: <UserRound />, tab: "profile" });
 
   return (
@@ -3556,7 +3565,6 @@ function CommunityView({
 
 function ProfileView({
   user,
-  notices,
   pushStatus,
   pushBusy,
   onEnablePush,
@@ -3565,7 +3573,6 @@ function ProfileView({
   onSignOut,
 }: {
   user: MobileUser;
-  notices: Notice[];
   pushStatus: "idle" | "enabled" | "unsupported" | "unavailable";
   pushBusy: boolean;
   onEnablePush: () => void;
@@ -3575,29 +3582,68 @@ function ProfileView({
 }) {
   return (
     <div className="grid gap-5">
-      <section className="rounded-3xl bg-linear-to-br from-blue-950 to-blue-700 p-5 text-white shadow-sm">
-        <div className="grid size-12 place-items-center rounded-full bg-blue-600 text-lg font-bold">
-          {user.name.slice(0, 1).toUpperCase()}
-        </div>
-        <h2 className="mt-4 text-xl font-bold">{user.name}</h2>
-        <p className="mt-1 text-sm text-slate-300">{user.email}</p>
-        {user.roles?.length ? (
-          <div className="mt-3 flex flex-wrap gap-1.5">
-            {user.roles.map((role) => (
-              <span
-                key={role.name}
-                className="rounded-full bg-blue-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-blue-200"
-              >
-                {role.label}
-              </span>
-            ))}
+      <section className="overflow-hidden rounded-2xl border border-sky-100 bg-white shadow-sm">
+        <div className="relative overflow-hidden bg-gradient-to-br from-slate-950 via-blue-950 to-blue-800 p-5 text-white">
+          <div aria-hidden="true" className="pointer-events-none absolute -right-12 -top-16 size-48 rounded-full border-[28px] border-white/5" />
+          <div aria-hidden="true" className="pointer-events-none absolute -bottom-20 right-12 size-36 rounded-full bg-blue-500/15 blur-2xl" />
+          <div className="relative flex items-center gap-4">
+            <div className="relative grid size-16 shrink-0 place-items-center overflow-hidden rounded-full border border-white/25 bg-white/10 text-lg font-bold text-white shadow-sm ring-4 ring-white/5">
+              {user.avatar_url ? (
+                <Image src={user.avatar_url} alt={user.name} fill sizes="64px" className="object-cover" />
+              ) : (
+                mobileInitials(user.name) || <User className="size-7" aria-hidden="true" />
+              )}
+            </div>
+            <div className="min-w-0">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-blue-200">My Profile</p>
+              <h2 className="mt-1 break-words text-lg font-bold leading-tight">{user.name}</h2>
+              <p className="mt-1 break-all text-xs text-blue-100/80">{user.email}</p>
+            </div>
           </div>
-        ) : null}
-        <p className="mt-3 text-xs text-blue-200">
-          You stay signed in on this device until you sign out or your account
-          session is revoked.
-        </p>
+          <div className="relative mt-4 flex flex-wrap gap-2">
+            <MobileProfileBadge icon={BadgeCheck} label="Active" tone="active" />
+            {user.roles?.length ? user.roles.map((role) => (
+              <MobileProfileBadge key={role.name} icon={ShieldCheck} label={role.label} />
+            )) : <MobileProfileBadge icon={ShieldCheck} label="Member" />}
+          </div>
+        </div>
+
+        <div className="grid gap-4 bg-slate-50/70 p-3">
+          <MobileProfileSection title="Personal Information" icon={User} iconClassName="text-blue-700" iconBgClassName="bg-blue-50">
+            <MobileProfileRow label="Full Name" value={user.name} icon={User} />
+            <MobileProfileRow label="Email Address" value={user.email} icon={MailOpen} />
+            <MobileProfileRow label="Phone" value={user.phone} icon={Phone} />
+            <MobileProfileRow label="Gender" value={formatMobileEnum(user.gender)} icon={Mars} />
+            <MobileProfileRow label="Date of Birth" value={formatMobileDate(user.date_of_birth)} icon={CalendarDays} />
+            <MobileProfileRow label="Marital Status" value={formatMobileEnum(user.marital_status)} icon={Users} />
+            <MobileProfileRow label="Membership Type" value={membershipTypeLabel(user.membership_type, "-")} icon={BadgeCheck} />
+            <MobileProfileRow label="Occupation" value={user.occupation} icon={BriefcaseBusiness} />
+          </MobileProfileSection>
+
+          <MobileProfileSection title="Education" icon={GraduationCap} iconClassName="text-violet-700" iconBgClassName="bg-violet-50">
+            <MobileProfileRow
+              label="Highest Education Level"
+              value={educationLevelLabel(user.highest_education_level) || "-"}
+              icon={GraduationCap}
+            />
+            {user.highest_education_level && user.highest_education_level !== "none" && user.highest_education_level !== "primary" ? (
+              <MobileProfileRow label="Field of Study" value={user.education_field_of_study} icon={GraduationCap} />
+            ) : null}
+          </MobileProfileSection>
+
+          <MobileProfileSection title="Address" icon={MapPin} iconClassName="text-emerald-700" iconBgClassName="bg-emerald-50">
+            <MobileProfileRow label="Province" value={user.province} icon={MapPin} />
+            <MobileProfileRow label="District" value={user.district} icon={Home} />
+            <MobileProfileRow label="Sector" value={user.sector} icon={MapPin} />
+            <MobileProfileRow label="Cell" value={user.cell} icon={MapPin} />
+            <MobileProfileRow label="Village" value={user.village} icon={Home} />
+          </MobileProfileSection>
+        </div>
       </section>
+      <p className="flex items-start gap-2 px-1 text-[11px] leading-4 text-slate-500">
+        <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-slate-400" aria-hidden="true" />
+        You stay signed in on this device until you sign out or your account session is revoked.
+      </p>
 
       <section className="rounded-2xl border border-blue-100 bg-blue-50 p-4">
         <h2 className="font-bold text-blue-950">Phone notifications</h2>
@@ -3639,24 +3685,6 @@ function ProfileView({
         ) : null}
       </section>
 
-      <section>
-        <h2 className="font-bold">Notifications</h2>
-        <div className="mt-3 grid gap-2">
-          {notices.map((notice) => (
-            <div
-              key={notice.id}
-              className={`rounded-xl p-3 text-sm ${notice.read ? "bg-slate-50" : "bg-blue-50"}`}
-            >
-              <strong>{notice.title}</strong>
-              <p className="mt-1 text-slate-600">{notice.message}</p>
-            </div>
-          ))}
-          {!notices.length ? (
-            <p className="text-sm text-slate-500">No notifications yet.</p>
-          ) : null}
-        </div>
-      </section>
-
       <button
         onClick={onInstall}
         className="flex items-center justify-center gap-2 rounded-xl border border-blue-200 px-4 py-3 font-semibold text-blue-700"
@@ -3674,4 +3702,98 @@ function ProfileView({
       </button>
     </div>
   );
+}
+
+function MobileProfileBadge({
+  icon: Icon,
+  label,
+  tone = "role",
+}: {
+  icon: LucideIcon;
+  label: string;
+  tone?: "active" | "role";
+}) {
+  return (
+    <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-semibold shadow-sm ring-1 ${tone === "active" ? "bg-emerald-400/15 text-emerald-100 ring-emerald-200/20" : "bg-white/10 text-white ring-white/15"}`}>
+      <Icon className={`size-3 ${tone === "active" ? "text-emerald-300" : "text-blue-200"}`} aria-hidden="true" />
+      {label}
+    </span>
+  );
+}
+
+function MobileProfileSection({
+  title,
+  icon: Icon,
+  iconClassName,
+  iconBgClassName,
+  children,
+}: {
+  title: string;
+  icon: LucideIcon;
+  iconClassName: string;
+  iconBgClassName: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm shadow-slate-900/[0.03]">
+      <h3 className="mb-2.5 flex items-center gap-2.5 text-sm font-bold text-slate-800">
+        <span className={`grid size-9 place-items-center rounded-xl ${iconBgClassName}`}>
+          <Icon className={`size-4 ${iconClassName}`} aria-hidden="true" />
+        </span>
+        {title}
+      </h3>
+      <div className="divide-y divide-slate-100">{children}</div>
+    </section>
+  );
+}
+
+function MobileProfileRow({
+  label,
+  value,
+  icon: Icon,
+}: {
+  label: string;
+  value: string | null | undefined;
+  icon: LucideIcon;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-3 py-2.5">
+      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+        <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-slate-50">
+          <Icon className="size-3.5 text-slate-400" aria-hidden="true" />
+        </span>
+        <span className="text-xs text-slate-500">{label}</span>
+      </div>
+      <p className="max-w-[58%] break-words text-right text-xs font-semibold leading-5 text-slate-800">
+        {value?.trim() || "-"}
+      </p>
+    </div>
+  );
+}
+
+function formatMobileEnum(value: string | null | undefined) {
+  if (!value) return "-";
+  return value
+    .split("_")
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
+}
+
+function formatMobileDate(value: string | null | undefined) {
+  if (!value) return "-";
+  return new Intl.DateTimeFormat("en", {
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(`${value}T00:00:00.000Z`));
+}
+
+function mobileInitials(name: string) {
+  return name
+    .split(" ")
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part.charAt(0).toUpperCase())
+    .join("");
 }

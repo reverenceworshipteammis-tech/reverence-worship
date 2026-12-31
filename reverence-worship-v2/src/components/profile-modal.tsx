@@ -113,9 +113,9 @@ export function ProfileModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="profile-modal-title"
-        className="relative z-10 flex max-h-[100dvh] w-full flex-col overflow-hidden bg-white shadow-2xl sm:max-h-[90vh] sm:max-w-4xl sm:rounded-2xl"
+        className={`relative z-10 flex max-h-[100dvh] w-full flex-col overflow-hidden bg-white shadow-2xl sm:max-h-[94vh] sm:rounded-2xl ${editing ? "sm:max-w-4xl" : "sm:max-w-2xl"}`}
       >
-        <div className="relative border-b border-sky-100 bg-gradient-to-br from-white via-sky-50 to-cyan-50/40 px-5 py-6 text-slate-900 sm:px-7 sm:py-7">
+        <div className="relative border-b border-sky-100 bg-gradient-to-br from-white via-sky-50 to-cyan-50/40 px-5 py-5 text-slate-900 sm:px-5 sm:py-6">
           <div className="absolute right-4 top-4 flex items-center gap-2">
             {canEdit && !editing ? (
               <button
@@ -143,20 +143,20 @@ export function ProfileModal({
           </div>
 
           <div className="flex items-center gap-4 pr-10 sm:gap-5">
-            <div className="relative flex size-20 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-white bg-sky-100 text-2xl font-bold text-sky-700 shadow-sm ring-1 ring-sky-200 sm:size-24">
+            <div className="relative flex size-18 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-white bg-sky-100 text-2xl font-bold text-sky-700 shadow-sm ring-1 ring-sky-200">
               {profile.avatarUrl ? (
-                <Image src={profile.avatarUrl} alt={profile.name} fill sizes="96px" className="object-cover" />
+                <Image src={profile.avatarUrl} alt={profile.name} fill sizes="72px" className="object-cover" />
               ) : (
                 initials(profile.name) || <User className="size-9" aria-hidden="true" />
               )}
             </div>
             <div className="min-w-0">
-              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-sky-700">My Profile</p>
-              <h2 id="profile-modal-title" className="mt-1 break-words text-xl font-bold sm:text-2xl">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-sky-700">My Profile</p>
+              <h2 id="profile-modal-title" className="mt-1 break-words text-lg font-bold">
                 {profile.name}
               </h2>
-              <p className="mt-1 break-all text-sm text-slate-600">{profile.email}</p>
-              <div className="mt-3 flex flex-wrap gap-2">
+              <p className="mt-1 break-all text-xs text-slate-600">{profile.email}</p>
+              <div className="mt-2 flex flex-wrap gap-1.5">
                 <ProfileBadge icon={BadgeCheck} label={formatEnum(profile.status)} />
                 {(profile.roleLabels.length ? profile.roleLabels : ["Member"]).map((role) => (
                   <ProfileBadge key={role} icon={ShieldCheck} label={role} />
@@ -166,7 +166,7 @@ export function ProfileModal({
           </div>
         </div>
 
-        <div className="overflow-y-auto p-5 sm:p-7">
+        <div className="overflow-y-auto p-5 sm:p-5">
           {notice ? (
             <ActionNotice
               message={notice.message ?? "Profile updated."}
@@ -232,7 +232,7 @@ export function ProfileModal({
               </div>
             </form>
           ) : (
-          <div className="grid grid-cols-1 gap-7 md:grid-cols-2">
+          <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
             <ProfileSection title="Personal Information" icon={User} iconClassName="text-blue-600">
               <InfoRow label="Full Name" value={display(profile.name)} icon={User} />
               <InfoRow label="Email Address" value={display(profile.email)} icon={Mail} />
@@ -280,8 +280,8 @@ const membershipOptions = [
 
 function ProfileBadge({ icon: Icon, label }: { icon: LucideIcon; label: string }) {
   return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-white/90 px-2.5 py-1 text-xs font-medium text-slate-700 shadow-sm ring-1 ring-sky-200">
-      <Icon className="size-3.5" aria-hidden="true" />
+    <span className="inline-flex items-center gap-1 rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-medium text-slate-700 shadow-sm ring-1 ring-sky-200">
+      <Icon className="size-3" aria-hidden="true" />
       {label}
     </span>
   );
@@ -300,11 +300,11 @@ function ProfileSection({
 }) {
   return (
     <section>
-      <h3 className="mb-4 flex items-center gap-2 text-lg font-semibold text-gray-800">
-        <Icon className={`size-5 ${iconClassName}`} aria-hidden="true" />
+      <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold text-gray-800">
+        <Icon className={`size-4 ${iconClassName}`} aria-hidden="true" />
         {title}
       </h3>
-      <div className="space-y-3">{children}</div>
+      <div className="space-y-2">{children}</div>
     </section>
   );
 }
@@ -321,13 +321,13 @@ function InfoRow({
   last?: boolean;
 }) {
   return (
-    <div className={`flex gap-3 pb-3 ${last ? "" : "border-b border-gray-100"}`}>
-      <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-gray-50">
-        <Icon className="size-4 text-gray-400" aria-hidden="true" />
+    <div className={`flex gap-2.5 pb-2.5 ${last ? "" : "border-b border-gray-100"}`}>
+      <div className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md bg-gray-50">
+        <Icon className="size-3.5 text-gray-400" aria-hidden="true" />
       </div>
       <div className="min-w-0 flex-1">
-        <div className="text-xs font-medium text-gray-500">{label}</div>
-        <div className="break-words text-sm font-semibold text-gray-800">{value}</div>
+        <div className="text-[10px] font-medium text-gray-500">{label}</div>
+        <div className="break-words text-xs font-semibold text-gray-800">{value}</div>
       </div>
     </div>
   );
