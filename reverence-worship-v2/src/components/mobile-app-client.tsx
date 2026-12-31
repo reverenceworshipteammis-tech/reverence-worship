@@ -348,6 +348,7 @@ export function MobileAppClient() {
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker
         .register("/sw.js", { updateViaCache: "none" })
+        .then((registration) => registration.update())
         .catch(() => undefined);
     }
     return () => window.removeEventListener("beforeinstallprompt", onPrompt);
@@ -1296,8 +1297,21 @@ export function MobileAppClient() {
 
   if (loading) {
     return (
-      <main className="grid min-h-dvh place-items-center bg-slate-950 text-white">
-        <LoaderCircle className="size-7 animate-spin" />
+      <main className="grid min-h-dvh place-items-center bg-white px-6 text-slate-700">
+        <div className="flex flex-col items-center gap-4">
+          <Image
+            src="/logo_title_icon.png"
+            alt="Reverence Worship Team"
+            width={88}
+            height={88}
+            priority
+            className="size-20 rounded-2xl object-contain"
+          />
+          <LoaderCircle
+            className="size-6 animate-spin text-blue-600"
+            aria-label="Loading"
+          />
+        </div>
       </main>
     );
   }
@@ -1405,7 +1419,8 @@ export function MobileAppClient() {
   const pendingPermissionsCount = permissions.filter(
     (item) => item.status === "pending",
   ).length;
-  const personalFinance = features.contributions && (!features.financeDpt || !adminFinanceSelected);
+  const personalFinance =
+    features.contributions && (!features.financeDpt || !adminFinanceSelected);
   const headerTitles: Record<Exclude<Tab, "home">, string> = {
     bible: "Bible",
     community: "Chats",
@@ -1590,7 +1605,11 @@ export function MobileAppClient() {
               onSelectType={setPerformanceType}
               busy={performanceBusy}
               onFilterRange={filterPerformanceRange}
-              contributionView={features.contributions ? <MobileContributions request={request} /> : null}
+              contributionView={
+                features.contributions ? (
+                  <MobileContributions request={request} />
+                ) : null
+              }
             />
           ) : null}
 
@@ -2412,11 +2431,14 @@ function MobileMenu({
     };
     document.addEventListener("keydown", handleKey);
     document.body.style.overflow = "hidden";
-    document.querySelector<HTMLButtonElement>("#mobile-menu button")?.focus({ preventScroll: true });
+    document
+      .querySelector<HTMLButtonElement>("#mobile-menu button")
+      ?.focus({ preventScroll: true });
     return () => {
       document.removeEventListener("keydown", handleKey);
       document.body.style.overflow = previous;
-      if (focused instanceof HTMLElement) focused.focus({ preventScroll: true });
+      if (focused instanceof HTMLElement)
+        focused.focus({ preventScroll: true });
     };
   }, [open, onClose]);
 
@@ -2430,9 +2452,17 @@ function MobileMenu({
     { label: "Dashboard", icon: <Gauge />, tab: "home" },
   ];
   if (features.performance)
-    entries.push({ label: "My Performance", icon: <BarChart3 />, tab: "performance" });
+    entries.push({
+      label: "My Performance",
+      icon: <BarChart3 />,
+      tab: "performance",
+    });
   if (features.contributions && !features.financeDpt)
-    entries.push({ label: "My Contribution", icon: <HandCoins />, tab: "finance" });
+    entries.push({
+      label: "My Contribution",
+      icon: <HandCoins />,
+      tab: "finance",
+    });
   if (features.family && !features.socialDpt)
     entries.push({ label: "My Family", icon: <Home />, tab: "social" });
   if (features.bible)
@@ -2440,38 +2470,84 @@ function MobileMenu({
   if (features.forms && !features.intercessionDpt)
     entries.push({ label: "Forms", icon: <FileText />, tab: "forms" });
   if ((features.playlists || features.managePlaylists) && !features.musicDpt)
-    entries.push({ label: "Playlists & Songs", icon: <ListMusic />, tab: "music" });
+    entries.push({
+      label: "Playlists & Songs",
+      icon: <ListMusic />,
+      tab: "music",
+    });
   if (features.announcements || features.announcementsManage)
-    entries.push({ label: "Announcements", icon: <Megaphone />, tab: "announcements" });
-  entries.push({ label: "Community Chat", icon: <MessageCircle />, tab: "community" });
+    entries.push({
+      label: "Announcements",
+      icon: <Megaphone />,
+      tab: "announcements",
+    });
+  entries.push({
+    label: "Community Chat",
+    icon: <MessageCircle />,
+    tab: "community",
+  });
   if (features.permission)
     entries.push({
-      label: features.disciplineDpt ? "Permission Requests" : "Permission Request",
+      label: features.disciplineDpt
+        ? "Permission Requests"
+        : "Permission Request",
       icon: <MailOpen />,
       tab: "permission",
       badge: features.disciplineDpt ? pendingPermissionsCount : undefined,
     });
   if (features.parent)
-    entries.push({ label: "Parent Dashboard", icon: <UserCheck />, href: "/admin/parent" });
+    entries.push({
+      label: "Parent Dashboard",
+      icon: <UserCheck />,
+      href: "/admin/parent",
+    });
   if (features.usersDpt)
     entries.push({ label: "User Management", icon: <Users />, tab: "users" });
   if (features.musicDpt)
-    entries.push({ label: "Music and Evangelism DPT", icon: <Music />, tab: "music" });
+    entries.push({
+      label: "Music and Evangelism DPT",
+      icon: <Music />,
+      tab: "music",
+    });
   if (features.intercessionDpt)
-    entries.push({ label: "Intercession & Spiritual DPT", icon: <HandCoins />, tab: "forms" });
+    entries.push({
+      label: "Intercession & Spiritual DPT",
+      icon: <HandCoins />,
+      tab: "forms",
+    });
   if (features.socialDpt)
-    entries.push({ label: "Social Fellowship DPT", icon: <ClipboardList />, tab: "social" });
+    entries.push({
+      label: "Social Fellowship DPT",
+      icon: <ClipboardList />,
+      tab: "social",
+    });
   if (features.disciplineDpt)
-    entries.push({ label: "Discipline DPT", icon: <Gavel />, tab: "discipline" });
+    entries.push({
+      label: "Discipline DPT",
+      icon: <Gavel />,
+      tab: "discipline",
+    });
   if (features.financeDpt)
-    entries.push({ label: "Financial DPT", icon: <BarChart3 />, tab: "finance" });
+    entries.push({
+      label: "Financial DPT",
+      icon: <BarChart3 />,
+      tab: "finance",
+    });
   if (features.settings)
     entries.push({ label: "Settings", icon: <UserRound />, tab: "settings" });
   if (
-    features.hasAdminWorkspace || features.parent || features.family ||
-    features.playlists || features.contributions || features.forms
+    features.hasAdminWorkspace ||
+    features.parent ||
+    features.family ||
+    features.playlists ||
+    features.contributions ||
+    features.forms
   )
-    entries.push({ label: "Role workspace", icon: <LayoutGrid />, tab: "workspace" });
+    entries.push({
+      label: "Role workspace",
+      icon: <LayoutGrid />,
+      tab: "workspace",
+    });
   entries.push({ label: "My profile", icon: <UserRound />, tab: "profile" });
 
   return (
@@ -2486,8 +2562,18 @@ function MobileMenu({
         className={`admin-sidebar mobile-menu-sheet mx-auto max-w-md ${open ? "open" : ""}`}
       >
         <div className="flex shrink-0 items-center gap-3 bg-linear-to-r from-blue-700 to-blue-600 px-4 py-4 text-white">
-          <Image src="/logo.png" alt="" width={42} height={42} className="h-10 w-auto object-contain" />
-          <h2 className="font-bold">Reverence<br />Worship Team</h2>
+          <Image
+            src="/logo.png"
+            alt=""
+            width={42}
+            height={42}
+            className="h-10 w-auto object-contain"
+          />
+          <h2 className="font-bold">
+            Reverence
+            <br />
+            Worship Team
+          </h2>
         </div>
         <nav className="admin-sidebar-nav space-y-1 overflow-y-auto overscroll-contain px-3 py-3">
           {entries.map((entry) =>

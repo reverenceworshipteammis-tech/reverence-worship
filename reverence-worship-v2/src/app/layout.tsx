@@ -28,6 +28,11 @@ export const metadata: Metadata = {
     shortcut: "/logo_title_icon.png",
     apple: "/logo_title_icon.png",
   },
+  appleWebApp: {
+    capable: true,
+    title: "Reverence",
+    statusBarStyle: "default",
+  },
 };
 
 export default function RootLayout({
