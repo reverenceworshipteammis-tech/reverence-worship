@@ -180,13 +180,69 @@ export async function GET(request: Request) {
 export async function PATCH(request: Request) {
   const session = mobileSession(request);
   if (!session) return NextResponse.json({ message: "Sign-in is required." }, { status: 401 });
-  const parsed = z.object({ notification_id: z.number().int().positive().optional(), mark_all_read: z.boolean().optional() }).safeParse(await request.json());
-  if (!parsed.success || (!parsed.data.notification_id && !parsed.data.mark_all_read)) return NextResponse.json({ message: "Choose a notification to update." }, { status: 400 });
+  const parsed = z.object({
+    notification_id: z.number().int().positive().optional(),
+    mark_all_read: z.boolean().optional(),
+    community_message_ids: z.array(z.number().int().positive()).max(50).optional(),
+  }).safeParse(await request.json());
+  if (!parsed.success || (
+    !parsed.data.notification_id &&
+    !parsed.data.mark_all_read &&
+    !parsed.data.community_message_ids?.length
+  )) return NextResponse.json({ message: "Choose a notification to update." }, { status: 400 });
   try {
     const user = await withDatabaseRetry(() => prisma.user.findFirst({ where: { id: session.userId, status: "active", sessionVersion: session.sessionVersion }, select: { id: true } }));
     if (!user) return NextResponse.json({ message: "Sign-in is required." }, { status: 401 });
-    await withDatabaseRetry(() => prisma.notification.updateMany({ where: { userId: user.id, readAt: null, ...(parsed.data.notification_id ? { id: parsed.data.notification_id } : {}) }, data: { readAt: new Date() } }));
-    return NextResponse.json({ ok: true });
+    const result = await withDatabaseRetry(async () => {
+      let notificationIds: number[] = [];
+      if (parsed.data.mark_all_read) {
+        await prisma.notification.updateMany({
+          where: { userId: user.id, readAt: null },
+          data: { readAt: new Date() },
+        });
+      } else if (parsed.data.notification_id) {
+        const updated = await prisma.notification.updateMany({
+          where: {
+            id: parsed.data.notification_id,
+            userId: user.id,
+            readAt: null,
+          },
+          data: { readAt: new Date() },
+        });
+        if (updated.count) notificationIds = [parsed.data.notification_id];
+      } else if (parsed.data.community_message_ids?.length) {
+        const messageIds = [...new Set(parsed.data.community_message_ids)];
+        const notifications = await prisma.notification.findMany({
+          where: {
+            userId: user.id,
+            sourceType: "community_post",
+            sourceId: { in: messageIds },
+            readAt: null,
+          },
+          select: { id: true },
+        });
+        notificationIds = notifications.map(({ id }) => id);
+        if (notificationIds.length) {
+          await prisma.notification.updateMany({
+            where: {
+              userId: user.id,
+              id: { in: notificationIds },
+              readAt: null,
+            },
+            data: { readAt: new Date() },
+          });
+        }
+      }
+      const unreadCount = await prisma.notification.count({
+        where: { userId: user.id, readAt: null },
+      });
+      return { notificationIds, unreadCount };
+    });
+    return NextResponse.json({
+      ok: true,
+      notification_ids: result.notificationIds,
+      unread_count: result.unreadCount,
+    });
   } catch (error) {
     if (!isTransientDatabaseError(error)) console.error("Mobile notification update failed.", error);
     return NextResponse.json({ message: "Unable to update notifications." }, { status: 503 });

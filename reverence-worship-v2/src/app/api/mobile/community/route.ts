@@ -169,34 +169,101 @@ export async function GET(request: Request) {
     const search = new URL(request.url).searchParams.get("q")?.trim();
     const limit = pageSize(request);
     const cursor = cursorId(request);
-    const [results, pinned] = await withDatabaseRetry(async () => {
-      const setting = await prisma.systemSetting.findUnique({
-        where: { key: "community_pinned_message" },
-        select: { value: true },
-      });
+    const requestedPostId = Number(
+      new URL(request.url).searchParams.get("message_id"),
+    );
+    const targetPostId =
+      Number.isSafeInteger(requestedPostId) && requestedPostId > 0
+        ? requestedPostId
+        : undefined;
+    const { items, pinned, nextCursor } = await withDatabaseRetry(async () => {
+      const [setting, target] = await Promise.all([
+        prisma.systemSetting.findUnique({
+          where: { key: "community_pinned_message" },
+          select: { value: true },
+        }),
+        targetPostId
+          ? prisma.communityPost.findFirst({
+              where: { id: targetPostId, deletedAt: null },
+              select: postSelect,
+            })
+          : Promise.resolve(null),
+      ]);
+      const pinned = setting
+        ? await prisma.communityPost.findFirst({
+            where: { id: pinnedId(setting.value) ?? -1, deletedAt: null },
+            select: postSelect,
+          })
+        : null;
+
+      if (target) {
+        const newerLimit = Math.floor((limit - 1) / 2);
+        const olderLimit = limit - newerLimit - 1;
+        const [newer, older] = await Promise.all([
+          newerLimit
+            ? prisma.communityPost.findMany({
+                where: {
+                  deletedAt: null,
+                  OR: [
+                    { createdAt: { gt: target.createdAt } },
+                    {
+                      createdAt: target.createdAt,
+                      id: { gt: target.id },
+                    },
+                  ],
+                },
+                orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+                take: newerLimit,
+                select: postSelect,
+              })
+            : Promise.resolve([]),
+          prisma.communityPost.findMany({
+            where: {
+              deletedAt: null,
+              OR: [
+                { createdAt: { lt: target.createdAt } },
+                {
+                  createdAt: target.createdAt,
+                  id: { lt: target.id },
+                },
+              ],
+            },
+            orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+            take: olderLimit + 1,
+            select: postSelect,
+          }),
+        ]);
+        const olderPage = older.slice(0, olderLimit);
+        return {
+          items: [...newer, target, ...olderPage],
+          pinned,
+          nextCursor:
+            older.length > olderLimit
+              ? olderPage.at(-1)?.id ?? target.id
+              : null,
+        };
+      }
+
       const where = {
         deletedAt: null,
         ...(search
           ? { body: { contains: search, mode: "insensitive" as const } }
           : {}),
       };
-      return Promise.all([
-        prisma.communityPost.findMany({
-          where,
-          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-          take: limit + 1,
-          ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-          select: postSelect,
-        }),
-        setting
-          ? prisma.communityPost.findFirst({
-              where: { id: pinnedId(setting.value) ?? -1, deletedAt: null },
-              select: postSelect,
-            })
-          : null,
-      ]);
+      const results = await prisma.communityPost.findMany({
+        where,
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        take: limit + 1,
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+        select: postSelect,
+      });
+      const items = results.slice(0, limit);
+      return {
+        items,
+        pinned,
+        nextCursor: results.length > limit ? items.at(-1)?.id ?? null : null,
+      };
     });
-    const items = results.slice(0, limit);
     return NextResponse.json(
       {
         current_user_id: user.id,
@@ -204,7 +271,7 @@ export async function GET(request: Request) {
         can_react: user.canReact,
         pinned: pinned ? serializePost(pinned, user.id) : null,
         items: items.map((item) => serializePost(item, user.id)),
-        next_cursor: results.length > limit ? (items.at(-1)?.id ?? null) : null,
+        next_cursor: nextCursor,
       },
       { headers: { "Cache-Control": "no-store" } },
     );
@@ -322,6 +389,7 @@ export async function POST(request: Request) {
         title: "Reverence.chat",
         message: `${item.author?.name ?? "A community member"}: ${item.body || "Shared an image."}`,
         link: "/admin/community",
+        mobilePushLink: `/app?feature=community&messageId=${item.id}`,
         sourceType: "community_post",
         sourceId: item.id,
         sendEmail: false,

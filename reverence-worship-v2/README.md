@@ -73,6 +73,10 @@ VAPID_SUBJECT=mailto:worshipteamkicukiro@gmail.com
 
 Run `npm run db:deploy` before the deployment so the `web_push_subscriptions` table exists. After deployment, each user opens **Profile** in the installed app and chooses **Enable notifications**. The browser always asks the user for permission; it cannot be enabled automatically.
 
+Tapping a community-message push notification opens the installed app at that chat message. If the message is no longer available, the app opens the chat instead.
+
+When a community message becomes visible in chat, its unread notification is marked as read and its matching web-push alert is dismissed.
+
 ## Learn More
 
 To learn more about Next.js, take a look at the following resources:

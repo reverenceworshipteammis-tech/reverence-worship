@@ -56,7 +56,7 @@ export async function sendWebPushNotification(input: MobilePushInput) {
       try {
         await webpush.sendNotification(
           { endpoint: subscription.endpoint, keys: { p256dh: subscription.p256dh, auth: subscription.auth } },
-          JSON.stringify({ title: input.title.slice(0, 120), body: input.body.slice(0, 1000), url: "/app", notificationId: input.notificationId }),
+          JSON.stringify({ title: input.title.slice(0, 120), body: input.body.slice(0, 1000), url: input.link ?? "/app", notificationId: input.notificationId }),
           { TTL: 60 * 60 * 24 },
         );
         return null;

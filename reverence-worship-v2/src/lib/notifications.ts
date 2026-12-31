@@ -31,6 +31,7 @@ type NotifyUsersInput = {
   title: string;
   message: string;
   link?: string;
+  mobilePushLink?: string;
   sourceType?: string;
   sourceId?: number;
   dedupeKey?: string;
@@ -295,14 +296,14 @@ export async function notifyUsers(input: NotifyUsersInput) {
         notificationId: notification.id,
         title,
         body: message,
-        link: input.link,
+        link: input.mobilePushLink ?? input.link,
       });
       await sendWebPushNotification({
         userId: user.id,
         notificationId: notification.id,
         title,
         body: message,
-        link: input.link,
+        link: input.mobilePushLink ?? "/app",
       });
     }
 

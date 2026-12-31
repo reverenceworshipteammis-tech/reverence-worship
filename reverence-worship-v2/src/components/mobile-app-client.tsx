@@ -127,6 +127,19 @@ type Post = {
   attachment?: { name: string; image_type: string | null } | null;
 };
 
+function mergeCommunityPosts(...groups: Post[][]) {
+  const byId = new Map<number, Post>();
+  groups.forEach((group) =>
+    group.forEach((post) => byId.set(post.id, post)),
+  );
+  return [...byId.values()].sort(
+    (left, right) =>
+      new Date(right.created_at).getTime() -
+        new Date(left.created_at).getTime() ||
+      right.id - left.id,
+  );
+}
+
 type MessageGesture = {
   postId: number;
   pointerId: number;
@@ -180,13 +193,41 @@ const defaultPermissionCaps: MobilePermissionCapabilities = {
 };
 
 export function MobileAppClient() {
+  const [initialCommunityDeepLink] = useState<{
+    postId: number | null;
+  } | null>(() => {
+    if (typeof window === "undefined") return null;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("feature") !== "community") return null;
+    const value = Number(params.get("messageId"));
+    return {
+      postId: Number.isSafeInteger(value) && value > 0 ? value : null,
+    };
+  });
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<MobileUser | null>(null);
-  const [tab, setActiveTab] = useState<Tab>("home");
+  const [tab, setActiveTab] = useState<Tab>(() =>
+    initialCommunityDeepLink ? "community" : "home",
+  );
+  const [communityTargetPostId, setCommunityTargetPostId] = useState<
+    number | null
+  >(() => initialCommunityDeepLink?.postId ?? null);
   const [adminFinanceSelected, setAdminFinanceSelected] = useState(false);
   const setTab = useCallback((next: Tab) => {
     setAdminFinanceSelected(false);
     setActiveTab(next);
+    if (next !== "community") setCommunityTargetPostId(null);
+  }, []);
+  const clearCommunityDeepLink = useCallback(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("feature") !== "community") return;
+    url.searchParams.delete("feature");
+    url.searchParams.delete("messageId");
+    window.history.replaceState(
+      window.history.state,
+      "",
+      `${url.pathname}${url.search}${url.hash}`,
+    );
   }, []);
   useEffect(() => {
     if (tab !== "community") window.scrollTo({ top: 0, behavior: "instant" });
@@ -201,6 +242,7 @@ export function MobileAppClient() {
     userChoice: Promise<{ outcome: string }>;
   } | null>(null);
   const [notices, setNotices] = useState<Notice[]>([]);
+  const noticesRef = useRef<Notice[]>([]);
   const [olderUnread, setOlderUnread] = useState(0);
   const [chatCursor, setChatCursor] = useState<number | null>(null);
   const [loadingHistory, setLoadingHistory] = useState(false);
@@ -282,6 +324,13 @@ export function MobileAppClient() {
     [token],
   );
 
+  function updateNotices(updater: Notice[] | ((current: Notice[]) => Notice[])) {
+    const next =
+      typeof updater === "function" ? updater(noticesRef.current) : updater;
+    noticesRef.current = next;
+    setNotices(next);
+  }
+
   useEffect(() => {
     let active = true;
     async function restoreSession() {
@@ -309,7 +358,7 @@ export function MobileAppClient() {
           if (active) {
             setToken(payload.access_token);
             setUser(payload.user);
-            setTab("home");
+            if (!initialCommunityDeepLink) setTab("home");
           }
         } catch (reason) {
           if (active)
@@ -319,7 +368,13 @@ export function MobileAppClient() {
                 : "Unable to finish Google sign-in.",
             );
         } finally {
-          window.history.replaceState({}, "", window.location.pathname);
+          const currentUrl = new URL(window.location.href);
+          currentUrl.searchParams.delete("mobile_google");
+          window.history.replaceState(
+            window.history.state,
+            "",
+            `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`,
+          );
           if (active) setLoading(false);
         }
         return;
@@ -344,7 +399,7 @@ export function MobileAppClient() {
     return () => {
       active = false;
     };
-  }, [setTab]);
+  }, [initialCommunityDeepLink, setTab]);
 
   useEffect(() => {
     const onPrompt = (event: Event) => {
@@ -396,7 +451,7 @@ export function MobileAppClient() {
       .then((data) => {
         if (!active) return;
         const items: Notice[] = data.items ?? [];
-        setNotices(items);
+        updateNotices(items);
         setOlderUnread(
           Math.max(
             0,
@@ -406,12 +461,26 @@ export function MobileAppClient() {
         );
       })
       .catch(() => undefined);
-    fetchJson("/api/mobile/community?limit=20")
+    const targetPostId = initialCommunityDeepLink?.postId ?? null;
+    const communityQuery = new URLSearchParams({ limit: "20" });
+    if (initialCommunityDeepLink) {
+      if (targetPostId) communityQuery.set("message_id", String(targetPostId));
+      else clearCommunityDeepLink();
+    }
+    fetchJson(`/api/mobile/community?${communityQuery}`)
       .then((data) => {
         if (active) {
-          setPosts(data.items ?? []);
+          const items: Post[] = data.items ?? [];
+          setPosts(items);
           setCanPost(data.can_write === true);
           setChatCursor(data.next_cursor ?? null);
+          if (
+            targetPostId &&
+            !items.some((post) => post.id === targetPostId)
+          ) {
+            setCommunityTargetPostId(null);
+            clearCommunityDeepLink();
+          }
         }
       })
       .catch(() => undefined);
@@ -513,15 +582,49 @@ export function MobileAppClient() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token, user?.id]);
 
+  const refreshCommunityPosts = useCallback(
+    async (
+      targetPostId = communityTargetPostId,
+      isActive: () => boolean = () => true,
+    ) => {
+      const latest = await request("/api/mobile/community?limit=20");
+      if (!isActive()) return;
+      const latestItems: Post[] = latest.items ?? [];
+      setCanPost(latest.can_write === true);
+
+      if (!targetPostId) {
+        setPosts(latestItems);
+        setChatCursor(latest.next_cursor ?? null);
+        return;
+      }
+
+      const around = await request(
+        `/api/mobile/community?limit=20&message_id=${targetPostId}`,
+      );
+      if (!isActive()) return;
+      const aroundItems: Post[] = around.items ?? [];
+      if (!aroundItems.some((post) => post.id === targetPostId)) {
+        setPosts(latestItems);
+        setChatCursor(latest.next_cursor ?? null);
+        setCommunityTargetPostId(null);
+        clearCommunityDeepLink();
+        return;
+      }
+
+      setPosts((current) =>
+        mergeCommunityPosts(current, latestItems, aroundItems),
+      );
+      setChatCursor(around.next_cursor ?? null);
+    },
+    [clearCommunityDeepLink, communityTargetPostId, request],
+  );
+
   useEffect(() => {
-    if (!token || !user || tab !== "community") return;
+    if (!token || !user?.id || tab !== "community") return;
     let active = true;
     const refresh = async () => {
       try {
-        const data = await request("/api/mobile/community?limit=20");
-        if (!active) return;
-        setPosts(data.items ?? []);
-        setCanPost(data.can_write === true);
+        await refreshCommunityPosts(communityTargetPostId, () => active);
       } catch {
         /* keep the current chat visible during a transient refresh failure */
       }
@@ -534,7 +637,13 @@ export function MobileAppClient() {
       window.clearInterval(timer);
       window.removeEventListener("focus", onFocus);
     };
-  }, [request, tab, token, user?.id]);
+  }, [
+    communityTargetPostId,
+    refreshCommunityPosts,
+    tab,
+    token,
+    user?.id,
+  ]);
 
   async function refreshAdminSummary() {
     if (!features.hasAdminWorkspace) return;
@@ -560,7 +669,7 @@ export function MobileAppClient() {
       setToken(payload.access_token);
       setUser(payload.user);
       setPassword("");
-      setTab("home");
+      if (!initialCommunityDeepLink) setTab("home");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Unable to sign in.");
     } finally {
@@ -569,7 +678,17 @@ export function MobileAppClient() {
   }
 
   function signInWithGoogle() {
-    const query = new URLSearchParams({ next: "/app?mobile_google=1" });
+    const nextParams = new URLSearchParams({ mobile_google: "1" });
+    const currentParams = new URLSearchParams(window.location.search);
+    if (currentParams.get("feature") === "community") {
+      nextParams.set("feature", "community");
+      const messageId = currentParams.get("messageId");
+      if (messageId && /^\d+$/.test(messageId))
+        nextParams.set("messageId", messageId);
+    }
+    const query = new URLSearchParams({
+      next: `/app?${nextParams.toString()}`,
+    });
     window.location.assign(`/api/auth/google?${query.toString()}`);
   }
 
@@ -631,6 +750,8 @@ export function MobileAppClient() {
         throw new Error(messageFrom(payload, "Unable to send message."));
       const data = payload;
       setPosts((current) => [data.item, ...current]);
+      setCommunityTargetPostId(null);
+      clearCommunityDeepLink();
       setCommunityText("");
       setCommunityFile(null);
       setCommunityReplyTo(null);
@@ -649,8 +770,7 @@ export function MobileAppClient() {
         method: "PATCH",
         body: JSON.stringify(action),
       });
-      const latest = await request("/api/mobile/community?limit=20");
-      setPosts(latest.items ?? []);
+      await refreshCommunityPosts();
     } catch (reason) {
       setError(
         reason instanceof Error
@@ -1052,7 +1172,7 @@ export function MobileAppClient() {
 
   async function markNoticeRead(notificationId: number) {
     setNoticeError("");
-    setNotices((current) =>
+    updateNotices((current) =>
       current.map((item) =>
         item.id === notificationId ? { ...item, read: true } : item,
       ),
@@ -1062,7 +1182,7 @@ export function MobileAppClient() {
       keepalive: true,
       body: JSON.stringify({ notification_id: notificationId }),
     }).catch(() => {
-      setNotices((current) =>
+      updateNotices((current) =>
         current.map((item) =>
           item.id === notificationId ? { ...item, read: false } : item,
         ),
@@ -1073,6 +1193,51 @@ export function MobileAppClient() {
     });
   }
 
+  const markCommunityMessagesRead = useCallback(
+    async (messageIds: number[]) => {
+      try {
+        const result = await request("/api/mobile/member", {
+          method: "PATCH",
+          body: JSON.stringify({ community_message_ids: messageIds }),
+        });
+        const notificationIds = new Set<number>(result.notification_ids ?? []);
+        const nextNotices = noticesRef.current.map((notice) =>
+          notificationIds.has(notice.id) ? { ...notice, read: true } : notice,
+        );
+        if (notificationIds.size) updateNotices(nextNotices);
+        if (typeof result.unread_count === "number") {
+          setOlderUnread(
+            Math.max(
+              0,
+              result.unread_count -
+                nextNotices.filter((notice) => !notice.read).length,
+            ),
+          );
+        }
+      } catch (error) {
+        setError(
+          error instanceof Error
+            ? error.message
+            : "Unable to sync chat notification read status.",
+        );
+        throw error;
+      }
+
+      if ("serviceWorker" in navigator) {
+        try {
+          const registration = await navigator.serviceWorker.ready;
+          registration.active?.postMessage({
+            type: "community-messages-read",
+            messageIds,
+          });
+        } catch (error) {
+          console.error("Could not dismiss read community push notifications.", error);
+        }
+      }
+    },
+    [request],
+  );
+
   async function markAllNoticesRead() {
     setNotificationsBusy(true);
     setNoticeError("");
@@ -1082,7 +1247,7 @@ export function MobileAppClient() {
         body: JSON.stringify({ mark_all_read: true }),
       });
       setOlderUnread(0);
-      setNotices((current) => current.map((item) => ({ ...item, read: true })));
+      updateNotices((current) => current.map((item) => ({ ...item, read: true })));
     } catch {
       setNoticeError("Couldn’t mark all as read. Please try again.");
     } finally {
@@ -1147,7 +1312,7 @@ export function MobileAppClient() {
     setChatCursor(null);
     setCommunityText("");
     setPosts([]);
-    setNotices([]);
+    updateNotices([]);
     setOlderUnread(0);
     setNoticeError("");
     setDisciplineData(null);
@@ -1551,6 +1716,9 @@ export function MobileAppClient() {
               }
               token={token}
               posts={posts}
+              onReadMessages={markCommunityMessagesRead}
+              targetMessageId={communityTargetPostId}
+              onTargetMessageShown={clearCommunityDeepLink}
               canPost={canPost}
               loadEarlier={chatCursor ? loadEarlierPosts : undefined}
               loadingEarlier={loadingHistory}
@@ -2633,6 +2801,9 @@ function CommunityView({
   isAdmin,
   token,
   posts,
+  onReadMessages,
+  targetMessageId,
+  onTargetMessageShown,
   canPost,
   loadEarlier,
   loadingEarlier,
@@ -2653,6 +2824,9 @@ function CommunityView({
   isAdmin: boolean;
   token: string | null;
   posts: Post[];
+  onReadMessages: (messageIds: number[]) => Promise<void>;
+  targetMessageId: number | null;
+  onTargetMessageShown: () => void;
   canPost: boolean;
   loadEarlier?: () => void;
   loadingEarlier: boolean;
@@ -2685,8 +2859,13 @@ function CommunityView({
     postId: number;
     status: "copied" | "failed";
   } | null>(null);
+  const handledTargetPostId = useRef<number | null>(null);
+  const readMessageIds = useRef(new Set<number>());
   const messageGesture = useRef<MessageGesture | null>(null);
   const swipedPostId = useRef<number | null>(null);
+  const targetMessageLoaded = Boolean(
+    targetMessageId && posts.some((post) => post.id === targetMessageId),
+  );
 
   function openMessageActions(postId: number, rect: DOMRect) {
     const width = 176;
@@ -2824,11 +3003,110 @@ function CommunityView({
   );
 
   useEffect(() => {
+    if (!("IntersectionObserver" in window) || posts.length === 0) return;
+    const elements = new Map<Element, number>();
+    const pendingMessageIds = new Set<number>();
+    let requestInProgress = false;
+    let flushTimer: number | null = null;
+
+    const flush = () => {
+      flushTimer = null;
+      if (requestInProgress || pendingMessageIds.size === 0) return;
+      requestInProgress = true;
+      const messageIds = [...pendingMessageIds];
+      pendingMessageIds.clear();
+      messageIds.forEach((id) => readMessageIds.current.add(id));
+
+      void onReadMessages(messageIds)
+        .catch((error) => {
+          messageIds.forEach((id) => readMessageIds.current.delete(id));
+          console.error("Could not mark visible community messages as read.", error);
+        })
+        .finally(() => {
+          requestInProgress = false;
+          if (pendingMessageIds.size && flushTimer === null) {
+            flushTimer = window.setTimeout(flush, 200);
+          }
+        });
+    };
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          const messageId = elements.get(entry.target);
+          if (
+            !entry.isIntersecting ||
+            entry.intersectionRatio < 0.1 ||
+            messageId === undefined ||
+            readMessageIds.current.has(messageId)
+          ) {
+            return;
+          }
+          pendingMessageIds.add(messageId);
+        });
+        if (pendingMessageIds.size && flushTimer === null && !requestInProgress) {
+          flushTimer = window.setTimeout(flush, 200);
+        }
+      },
+      { threshold: [0, 0.1] },
+    );
+
+    posts.forEach((post) => {
+      const element = document.getElementById(
+        `mobile-community-message-${post.id}`,
+      );
+      if (!element) return;
+      elements.set(element, post.id);
+      observer.observe(element);
+    });
+
+    return () => {
+      observer.disconnect();
+      if (flushTimer !== null) window.clearTimeout(flushTimer);
+      if (pendingMessageIds.size) flush();
+    };
+  }, [onReadMessages, posts]);
+
+  useEffect(() => {
+    if (targetMessageId) return;
     window.scrollTo({
       top: newestId ? document.body.scrollHeight : 0,
       behavior: "instant",
     });
-  }, [newestId]);
+  }, [newestId, targetMessageId]);
+
+  useEffect(() => {
+    if (
+      !targetMessageId ||
+      !targetMessageLoaded ||
+      handledTargetPostId.current === targetMessageId
+    ) {
+      return;
+    }
+    const target = document.getElementById(
+      `mobile-community-message-${targetMessageId}`,
+    );
+    if (!target) return;
+
+    handledTargetPostId.current = targetMessageId;
+    target.scrollIntoView({ behavior: "smooth", block: "center" });
+    const highlightClasses = [
+      "rounded-2xl",
+      "ring-2",
+      "ring-amber-400",
+      "ring-offset-4",
+    ];
+    target.classList.add(...highlightClasses);
+    onTargetMessageShown();
+    const timeout = window.setTimeout(
+      () => target.classList.remove(...highlightClasses),
+      3000,
+    );
+    return () => {
+      window.clearTimeout(timeout);
+      target.classList.remove(...highlightClasses);
+    };
+  }, [onTargetMessageShown, targetMessageId, targetMessageLoaded]);
 
   useEffect(() => {
     let active = true;
@@ -2886,6 +3164,7 @@ function CommunityView({
           return (
             <article
               key={post.id}
+              id={`mobile-community-message-${post.id}`}
               className={`group relative flex gap-2 touch-pan-y touch-pinch-zoom ${mine ? "flex-row-reverse" : ""}`}
               onPointerDown={(event) => startMessageGesture(event, post.id)}
               onPointerMove={(event) => moveMessageGesture(event, post.id)}

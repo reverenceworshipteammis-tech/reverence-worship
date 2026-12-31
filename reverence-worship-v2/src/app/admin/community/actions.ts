@@ -76,6 +76,7 @@ export async function publishPost(_previous: ActionResult, formData: FormData): 
       title: "Reverence.chat",
       message: `${user.name}: ${body.data || "Shared an attachment."}`,
       link: "/admin/community",
+      mobilePushLink: `/app?feature=community&messageId=${post.id}`,
       sourceType: "community_post",
       sourceId: post.id,
       sendEmail: false,
