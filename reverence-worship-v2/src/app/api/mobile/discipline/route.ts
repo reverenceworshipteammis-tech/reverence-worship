@@ -77,19 +77,23 @@ export async function GET(request: Request) {
     const allowed = capabilities(user.permissions);
     if (!allowed.view) return NextResponse.json({ message: "You do not have access to Discipline." }, { status: 403 });
 
-    const [members, attendance, attendanceRows, sessions, records, actionPlans, probations, recentPermissions] = await withDatabaseRetry(() => Promise.all([
+    const [members, attendance, sessions, records, actionPlans, probations, recentPermissions] = await withDatabaseRetry(() => Promise.all([
       prisma.user.findMany({
         where: { status: "active", ...excludeSuperAdminUserWhere(), OR: [{ includeInAttendance: true }, { includeInAttendance: null }] },
         orderBy: { name: "asc" }, select: { id: true, name: true, email: true, includeInAttendance: true, includeInDiscipline: true, allowPermissionRequests: true },
       }),
       prisma.attendanceSession.findMany({ orderBy: [{ sessionDate: "desc" }, { sessionType: "asc" }], take: 24, select: { sessionDate: true, sessionType: true, isCompleted: true } }),
-      prisma.attendanceRecord.findMany({ orderBy: { sessionDate: "desc" }, take: 500, select: { id: true, userId: true, sessionDate: true, sessionType: true, status: true, onTime: true, communicated: true, lateMinutes: true, notes: true, user: { select: { name: true } } } }),
       prisma.disciplineSession.findMany({ orderBy: [{ sessionDate: "desc" }, { title: "asc" }], take: 24, select: { sessionDate: true, title: true, attendanceSessionType: true, isCompleted: true } }),
       prisma.disciplineRecord.findMany({ orderBy: { createdAt: "desc" }, take: 40, include: { user: { select: { name: true } }, recorder: { select: { name: true } }, resolver: { select: { name: true } } } }),
       allowed.manage_action_plans ? prisma.actionPlan.findMany({ where: { department: "discipline" }, orderBy: { dueDate: "asc" }, take: 30, include: { creator: { select: { name: true } }, tasks: { orderBy: { deadline: "asc" }, select: { id: true, taskName: true, activity: true, targetMilestone: true, estimatedBudget: true, startDate: true, deadline: true, priority: true, progress: true, status: true } } } }) : Promise.resolve([]),
       allowed.view_probation ? prisma.probation.findMany({ where: { state: { in: ["active", "extended"] } }, orderBy: { currentExpectedEndDate: "asc" }, take: 30, include: { member: { select: { name: true } }, assignedAdmin: { select: { name: true } } } }) : Promise.resolve([]),
       prisma.permissionRequest.findMany({ orderBy: { createdAt: "desc" }, take: 5, select: { id: true, type: true, reason: true, status: true, createdAt: true, user: { select: { name: true } } } }),
     ]));
+    const attendanceRows = await withDatabaseRetry(() => prisma.attendanceRecord.findMany({
+      where: { OR: attendance.map(({ sessionDate, sessionType }) => ({ sessionDate, sessionType })) },
+      orderBy: { user: { name: "asc" } },
+      select: { id: true, userId: true, sessionDate: true, sessionType: true, status: true, onTime: true, communicated: true, disciplinePoints: true, lateMinutes: true, notes: true, user: { select: { name: true } } },
+    }));
 
     const probationMonitoring = await getProbationMonitoringBatch(probations);
     return NextResponse.json({
@@ -97,7 +101,7 @@ export async function GET(request: Request) {
       overview: { attendance_rate: attendanceRows.length ? Math.round((attendanceRows.filter((item) => ["present", "late"].includes(item.status.toLowerCase())).length / attendanceRows.length) * 100) : 0, communication_rate: attendanceRows.length ? Math.round((attendanceRows.filter((item) => item.communicated).length / attendanceRows.length) * 100) : 0, discipline_rate: records.length ? Math.round((records.filter((item) => item.type?.toLowerCase() === "positive").length / records.length) * 100) : 0, permission_requests: recentPermissions.length, performance_period: "Current records" },
       recent_permissions: recentPermissions.map((item) => ({ id: item.id, member: item.user.name, type: item.type, reason: item.reason, status: item.status, date: databaseDateKey(item.createdAt) })),
       members: members.map((member) => ({ id: member.id, name: member.name, email: member.email, include_in_attendance: member.includeInAttendance ?? true, include_in_discipline: member.includeInDiscipline ?? true, allow_permission_requests: member.allowPermissionRequests ?? true })),
-      attendance: attendance.map((item) => ({ date: databaseDateKey(item.sessionDate), session_type: item.sessionType, completed: item.isCompleted, records: attendanceRows.filter((record) => databaseDateKey(record.sessionDate) === databaseDateKey(item.sessionDate) && record.sessionType === item.sessionType).map((record) => ({ id: record.id, user_id: record.userId, user_name: record.user.name, status: record.status, on_time: record.onTime, communicated: record.communicated, late_minutes: record.lateMinutes, notes: record.notes })) })),
+      attendance: attendance.map((item) => ({ date: databaseDateKey(item.sessionDate), session_type: item.sessionType, completed: item.isCompleted, records: attendanceRows.filter((record) => databaseDateKey(record.sessionDate) === databaseDateKey(item.sessionDate) && record.sessionType === item.sessionType).map((record) => ({ id: record.id, user_id: record.userId, user_name: record.user.name, status: record.status, on_time: record.onTime, communicated: record.communicated, discipline_points: record.disciplinePoints, late_minutes: record.lateMinutes, notes: record.notes })) })),
       sessions: sessions.map((item) => ({ date: databaseDateKey(item.sessionDate), title: item.title, attendance_session_type: item.attendanceSessionType, completed: item.isCompleted })),
       records: records.map((item) => ({ id: item.id, user_id: item.userId, user_name: item.user.name, title: item.title, description: item.description, points: item.points, type: item.type, status: item.status, date: databaseDateKey(item.createdAt), recorded_by: item.recorder?.name ?? null, resolved_by: item.resolver?.name ?? null, resolved_at: item.resolvedAt?.toISOString() ?? null, resolved_notes: item.resolvedNotes })),
       action_plans: actionPlans.map((item) => ({ id: item.id, title: item.title, description: item.description, start_date: databaseDateKey(item.startDate), due_date: databaseDateKey(item.dueDate), status: item.status, priority: item.priority, progress: item.progress, created_by: item.creator?.name ?? "System", created_at: databaseDateKey(item.createdAt), tasks: item.tasks.map((task) => ({ id: task.id, title: task.activity || task.taskName, milestone: task.targetMilestone, budget: Number(task.estimatedBudget ?? 0), start_date: task.startDate ? databaseDateKey(task.startDate) : null, deadline: task.deadline ? databaseDateKey(task.deadline) : null, priority: task.priority, progress: task.progress, status: task.status })) })),
