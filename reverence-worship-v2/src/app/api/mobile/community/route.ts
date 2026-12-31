@@ -319,7 +319,7 @@ export async function POST(request: Request) {
       await notifyUsers({
         userIds: recipients.map((recipient) => recipient.id),
         type: "announcement",
-        title: "Community Chat",
+        title: "Reverence.chat",
         message: `${item.author?.name ?? "A community member"}: ${item.body || "Shared an image."}`,
         link: "/admin/community",
         sourceType: "community_post",

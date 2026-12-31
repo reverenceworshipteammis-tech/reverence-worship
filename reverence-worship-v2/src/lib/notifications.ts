@@ -265,7 +265,7 @@ export async function notifyUsers(input: NotifyUsersInput) {
     const { title, message } = renderNotificationContent(
       input.title,
       input.message,
-      template,
+      input.sourceType === "community_post" ? { ...template, title: "" } : template,
       templateVariables,
     );
     const dedupeKey = input.dedupeKey ? `${input.dedupeKey}:user:${user.id}` : null;

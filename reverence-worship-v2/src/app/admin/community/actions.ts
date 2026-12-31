@@ -73,7 +73,7 @@ export async function publishPost(_previous: ActionResult, formData: FormData): 
     await notifyUsers({
       userIds: recipients.map((recipient) => recipient.id),
       type: "announcement",
-      title: "Community Chat",
+      title: "Reverence.chat",
       message: `${user.name}: ${body.data || "Shared an attachment."}`,
       link: "/admin/community",
       sourceType: "community_post",
