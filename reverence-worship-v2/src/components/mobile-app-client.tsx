@@ -31,6 +31,7 @@ import {
   MobileFinanceView,
   MobileMusicView,
   MobileWorkspaceView,
+  MobileSocialView,
   MobileUsersView,
   type AdminDashboardSummary,
   type AdminFinanceData,
@@ -121,6 +122,7 @@ type Tab =
   | "permission"
   | "performance"
   | "workspace"
+  | "social"
   | "announcements"
   | "music"
   | "finance"
@@ -205,6 +207,7 @@ export function MobileAppClient() {
   const [adminFinance, setAdminFinance] = useState<AdminFinanceData | null>(
     null,
   );
+  const [socialData, setSocialData] = useState<any>(null);
   const [performanceFailed, setPerformanceFailed] = useState(false);
   const [performanceData, setPerformanceData] =
     useState<MobilePerformanceData | null>(null);
@@ -445,6 +448,13 @@ export function MobileAppClient() {
       fetchJson("/api/mobile/admin/finance")
         .then((data) => {
           if (active) setAdminFinance(data);
+        })
+        .catch(() => undefined);
+    }
+    if (roleFeatures.socialDpt || roleFeatures.family) {
+      fetchJson("/api/mobile/admin/social")
+        .then((data) => {
+          if (active) setSocialData(data);
         })
         .catch(() => undefined);
     }
@@ -1337,6 +1347,10 @@ export function MobileAppClient() {
       title: "Role Workspace",
       subtitle: "Tools and modules available for your role.",
     },
+    social: {
+      title: "Social",
+      subtitle: "Families, members, and fellowship.",
+    },
     announcements: {
       title: "Announcements",
       subtitle: "Ministry updates and team notices.",
@@ -1521,6 +1535,8 @@ export function MobileAppClient() {
               onOpenTab={(nextTab) => setTab(nextTab)}
             />
           ) : null}
+
+          {tab === "social" ? <MobileSocialView data={socialData} /> : null}
 
           {tab === "announcements" ? (
             <MobileAnnouncementsView
@@ -1832,6 +1848,13 @@ function HomeView({
           icon: <Gavel />,
           label: "Discipline",
           click: () => onNavigate("discipline"),
+        }
+      : null,
+    features.family || features.socialDpt
+      ? {
+          icon: <UserRound />,
+          label: "Social",
+          click: () => onNavigate("social"),
         }
       : null,
     features.contributions || features.financeDpt
