@@ -12,7 +12,11 @@ import {
   ClipboardList,
   Download,
   FileText,
+  Gauge,
   Gavel,
+  ListMusic,
+  MailOpen,
+  Users,
   HandCoins,
   Home,
   LoaderCircle,
@@ -36,10 +40,10 @@ import {
   MobileSocialView,
   MobileUsersView,
   type AdminDashboardSummary,
-  type AdminFinanceData,
   type AnnouncementItem,
   type SongItem,
 } from "@/components/mobile-feature-views";
+import { MobileContributions } from "@/components/mobile-contributions";
 import { MobileUsersManagementView } from "@/components/mobile-users-management-view";
 import { MobileSettingsView } from "@/components/mobile-settings-view";
 import {
@@ -166,7 +170,12 @@ const defaultPermissionCaps: MobilePermissionCapabilities = {
 export function MobileAppClient() {
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<MobileUser | null>(null);
-  const [tab, setTab] = useState<Tab>("home");
+  const [tab, setActiveTab] = useState<Tab>("home");
+  const [adminFinanceSelected, setAdminFinanceSelected] = useState(false);
+  const setTab = useCallback((next: Tab) => {
+    setAdminFinanceSelected(false);
+    setActiveTab(next);
+  }, []);
   useEffect(() => {
     if (tab !== "community") window.scrollTo({ top: 0, behavior: "instant" });
   }, [tab]);
@@ -214,9 +223,6 @@ export function MobileAppClient() {
     "loading",
   );
   const [songs, setSongs] = useState<SongItem[]>([]);
-  const [adminFinance, setAdminFinance] = useState<AdminFinanceData | null>(
-    null,
-  );
   const [socialData, setSocialData] = useState<any>(null);
   const [performanceFailed, setPerformanceFailed] = useState(false);
   const [performanceData, setPerformanceData] =
@@ -226,6 +232,7 @@ export function MobileAppClient() {
   const [performanceBusy, setPerformanceBusy] = useState(false);
   const [featureBusy, setFeatureBusy] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const closeMenu = useCallback(() => setMenuOpen(false), []);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [notificationsBusy, setNotificationsBusy] = useState(false);
   const [noticeError, setNoticeError] = useState("");
@@ -325,7 +332,7 @@ export function MobileAppClient() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [setTab]);
 
   useEffect(() => {
     const onPrompt = (event: Event) => {
@@ -454,13 +461,6 @@ export function MobileAppClient() {
         .catch(() => undefined);
     }
 
-    if (roleFeatures.financeDpt) {
-      fetchJson("/api/mobile/admin/finance")
-        .then((data) => {
-          if (active) setAdminFinance(data);
-        })
-        .catch(() => undefined);
-    }
     if (roleFeatures.socialDpt || roleFeatures.family) {
       fetchJson("/api/mobile/admin/social")
         .then((data) => {
@@ -950,12 +950,14 @@ export function MobileAppClient() {
       const params = new URLSearchParams({ feature: "performance", from, to });
       const data = await request(`/api/mobile/member?${params.toString()}`);
       setPerformanceData(data);
+      return true;
     } catch (reason) {
       setError(
         reason instanceof Error
           ? reason.message
           : "Unable to load performance details.",
       );
+      return false;
     } finally {
       setPerformanceBusy(false);
     }
@@ -1135,7 +1137,6 @@ export function MobileAppClient() {
     setNotices([]);
     setOlderUnread(0);
     setNoticeError("");
-    setAdminFinance(null);
     setDisciplineData(null);
     setAnnouncements([]);
     setPerformanceFailed(false);
@@ -1404,66 +1405,32 @@ export function MobileAppClient() {
   const pendingPermissionsCount = permissions.filter(
     (item) => item.status === "pending",
   ).length;
-  const headerTitles: Record<
-    Exclude<Tab, "home">,
-    { title: string; subtitle: string }
-  > = {
-    bible: { title: "Bible", subtitle: "Read, reflect, and grow in the Word." },
-    community: { title: "Chats", subtitle: "" },
-    discipline: {
-      title: "Discipline",
-      subtitle: "Attendance sessions and member discipline records.",
-    },
-    permission: {
-      title: permissionCaps.view_all
-        ? "Permission Requests"
-        : "Permission Request",
-      subtitle: permissionCaps.approve
-        ? "Review, approve, reject, or submit absence requests."
-        : "Send and track your absence requests.",
-    },
-    performance: {
-      title: "My Performance",
-      subtitle: "Attendance, communication, discipline, and contribution.",
-    },
-    workspace: {
-      title: "Role Workspace",
-      subtitle: "Tools and modules available for your role.",
-    },
-    social: {
-      title: "Social",
-      subtitle: "Families, members, and fellowship.",
-    },
-    announcements: {
-      title: "Announcements",
-      subtitle: "Ministry updates and team notices.",
-    },
-    music: { title: "Music", subtitle: "" },
-    finance: {
-      title: features.financeDpt ? "Finance" : "My Contributions",
-      subtitle: features.financeDpt ? "Contributions and payment records." : "",
-    },
-    forms: {
-      title: features.intercessionDpt
-        ? "Intercession & Spiritual Action Plans"
-        : "Forms",
-      subtitle: features.intercessionDpt
-        ? "Forms, submissions, and spiritual action plans."
-        : "Active spiritual forms and commitments.",
-    },
-    users: {
-      title: "User Management",
-      subtitle: "Review member accounts and assigned roles.",
-    },
-    settings: {
-      title: "Settings",
-      subtitle: "Manage app and notification preferences.",
-    },
-    profile: {
-      title: "Profile",
-      subtitle: "Your Reverence account, roles, and preferences.",
-    },
+  const personalFinance = features.contributions && (!features.financeDpt || !adminFinanceSelected);
+  const headerTitles: Record<Exclude<Tab, "home">, string> = {
+    bible: "Bible",
+    community: "Chats",
+    discipline: "Discipline",
+    permission: permissionCaps.view_all
+      ? "Permission Requests"
+      : "Permission Request",
+    performance: "My Performance",
+    workspace: "Role Workspace",
+    social: "Social",
+    announcements: "Announcements",
+    music: "Music",
+    finance: personalFinance ? "My Contributions" : "Finance",
+    forms: features.intercessionDpt
+      ? "Intercession & Spiritual Action Plans"
+      : "Forms",
+    users: "User Management",
+    settings: "Settings",
+    profile: "Profile",
   };
+
+  function navigateFromMenu(nextTab: Tab) {
+    setTab(nextTab);
+    setMenuOpen(false);
+  }
 
   return (
     <main className="min-h-dvh bg-slate-100 text-slate-900">
@@ -1481,16 +1448,9 @@ export function MobileAppClient() {
               >
                 <Menu className="size-5" />
               </button>
-              <div>
-                <h1 className="text-xl font-bold tracking-tight text-blue-950">
-                  {headerTitles[tab].title}
-                </h1>
-                {headerTitles[tab].subtitle && (
-                  <p className="mt-0.5 text-xs leading-4 text-slate-600">
-                    {headerTitles[tab].subtitle}
-                  </p>
-                )}
-              </div>
+              <h1 className="text-xl font-bold tracking-tight text-blue-950">
+                {headerTitles[tab]}
+              </h1>
             </div>
           </header>
         ) : null}
@@ -1630,6 +1590,7 @@ export function MobileAppClient() {
               onSelectType={setPerformanceType}
               busy={performanceBusy}
               onFilterRange={filterPerformanceRange}
+              contributionView={features.contributions ? <MobileContributions request={request} /> : null}
             />
           ) : null}
 
@@ -1684,10 +1645,11 @@ export function MobileAppClient() {
 
           {tab === "finance" ? (
             <MobileFinanceView
+              personal={personalFinance}
+              onSelectAdmin={setAdminFinanceSelected}
               showAdminFinance={features.financeDpt}
               showContributions={features.contributions}
               request={request}
-              adminFinance={adminFinance}
             />
           ) : null}
 
@@ -1759,62 +1721,60 @@ export function MobileAppClient() {
         ) : null}
 
         <nav
-          inert={menuOpen}
           aria-label="Main"
-          className="mobile-dock fixed inset-x-0 bottom-0 z-20 mx-auto flex max-w-md justify-around border-t border-slate-200 bg-white px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2"
+          className={`mobile-dock fixed inset-x-0 bottom-0 ${menuOpen ? "z-[51]" : "z-20"} mx-auto flex max-w-md justify-around border-t border-slate-200 bg-white px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2`}
         >
           <NavButton
             active={tab === "home"}
-            onClick={() => setTab("home")}
+            onClick={() => navigateFromMenu("home")}
             icon={<Home />}
             label="Home"
           />
           <NavButton
             active={tab === "community"}
-            onClick={() => setTab("community")}
+            onClick={() => navigateFromMenu("community")}
             icon={<MessageCircle />}
             label="Chats"
           />
           {features.forms ? (
             <NavButton
               active={tab === "forms"}
-              onClick={() => setTab("forms")}
+              onClick={() => navigateFromMenu("forms")}
               icon={<FileText />}
               label="Forms"
             />
           ) : null}
           <NavButton
             active={menuOpen || !["home", "community", "forms"].includes(tab)}
-            onClick={() => setMenuOpen(true)}
+            onClick={() => setMenuOpen((open) => !open)}
+            expanded={menuOpen}
             icon={<Menu />}
             label="More"
           />
         </nav>
 
-        {menuOpen ? (
-          <MobileMenu
-            user={user}
-            features={features}
-            pendingPermissionsCount={pendingPermissionsCount}
-            onClose={() => setMenuOpen(false)}
-            onNavigate={(nextTab) => {
-              setTab(nextTab);
-              setMenuOpen(false);
-            }}
-            onSignOut={signOut}
-          />
-        ) : null}
+        <MobileMenu
+          open={menuOpen}
+          activeTab={tab}
+          features={features}
+          pendingPermissionsCount={pendingPermissionsCount}
+          onClose={closeMenu}
+          onNavigate={navigateFromMenu}
+          onSignOut={signOut}
+        />
       </div>
     </main>
   );
 }
 
 function NavButton({
+  expanded,
   active,
   onClick,
   icon,
   label,
 }: {
+  expanded?: boolean;
   active: boolean;
   onClick: () => void;
   icon: React.ReactNode;
@@ -1823,7 +1783,9 @@ function NavButton({
   return (
     <button
       onClick={onClick}
-      aria-current={active ? "page" : undefined}
+      aria-expanded={expanded}
+      aria-controls={expanded !== undefined ? "mobile-menu" : undefined}
+      aria-current={active && expanded === undefined ? "page" : undefined}
       className={`grid min-h-13 flex-1 place-items-center gap-1 rounded-2xl px-2 py-1 text-xs font-semibold ${active ? "bg-blue-50 text-blue-700" : "text-slate-600"}`}
     >
       {icon}
@@ -2425,14 +2387,16 @@ function PushPermissionPrompt({
 }
 
 function MobileMenu({
-  user,
+  open,
+  activeTab,
   features,
   pendingPermissionsCount,
   onClose,
   onNavigate,
   onSignOut,
 }: {
-  user: MobileUser;
+  open: boolean;
+  activeTab: Tab;
   features: ReturnType<typeof mobileVisibleFeatures>;
   pendingPermissionsCount: number;
   onClose: () => void;
@@ -2440,191 +2404,126 @@ function MobileMenu({
   onSignOut: () => void;
 }) {
   useEffect(() => {
+    if (!open) return;
     const previous = document.body.style.overflow;
     const focused = document.activeElement;
-    document
-      .querySelector<HTMLButtonElement>(".mobile-shell aside button")
-      ?.focus();
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = previous;
-      if (focused instanceof HTMLElement)
-        focused.focus({ preventScroll: true });
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
     };
-  }, []);
+    document.addEventListener("keydown", handleKey);
+    document.body.style.overflow = "hidden";
+    document.querySelector<HTMLButtonElement>("#mobile-menu button")?.focus({ preventScroll: true });
+    return () => {
+      document.removeEventListener("keydown", handleKey);
+      document.body.style.overflow = previous;
+      if (focused instanceof HTMLElement) focused.focus({ preventScroll: true });
+    };
+  }, [open, onClose]);
 
-  const roleLabel = user.roles?.length
-    ? user.roles.map((role) => role.label).join(", ")
-    : "Member account";
-  const entries: Array<{
+  type Entry = {
     label: string;
     icon: React.ReactNode;
-    tab: Tab;
     badge?: number;
-  }> = [
-    { label: "Home", icon: <Home />, tab: "home" },
-    ...(features.performance
-      ? [
-          {
-            label: "My Performance",
-            icon: <BarChart3 />,
-            tab: "performance" as const,
-          },
-        ]
-      : []),
-    ...(features.permission
-      ? [
-          {
-            label: features.disciplineDpt
-              ? "Permission Requests"
-              : "Permission",
-            icon: <ClipboardList />,
-            tab: "permission" as const,
-            badge:
-              features.disciplineDpt && pendingPermissionsCount > 0
-                ? pendingPermissionsCount
-                : undefined,
-          },
-        ]
-      : []),
-    ...(features.disciplineDpt
-      ? [{ label: "Discipline", icon: <Gavel />, tab: "discipline" as const }]
-      : []),
-    ...(features.bible
-      ? [{ label: "Bible", icon: <BookOpen />, tab: "bible" as const }]
-      : []),
-    { label: "Chats", icon: <MessageCircle />, tab: "community" },
-    ...(features.intercessionDpt || features.forms
-      ? [
-          {
-            label: features.intercessionDpt
-              ? "Intercession & Action Plans"
-              : "Forms",
-            icon: <FileText />,
-            tab: "forms" as const,
-          },
-        ]
-      : []),
-    ...(features.playlists || features.musicDpt || features.managePlaylists
-      ? [{ label: "Music", icon: <Music />, tab: "music" as const }]
-      : []),
-    ...(features.contributions || features.financeDpt
-      ? [
-          {
-            label: features.financeDpt
-              ? "Finance overview"
-              : "My contributions",
-            icon: <HandCoins />,
-            tab: "finance" as const,
-          },
-        ]
-      : []),
-    ...(features.announcements || features.announcementsManage
-      ? [
-          {
-            label: "Announcements",
-            icon: <Bell />,
-            tab: "announcements" as const,
-          },
-        ]
-      : []),
-    ...(features.usersDpt
-      ? [
-          {
-            label: "User Management",
-            icon: <UserCheck />,
-            tab: "users" as const,
-          },
-        ]
-      : []),
-    ...(features.settings
-      ? [{ label: "Settings", icon: <UserRound />, tab: "settings" as const }]
-      : []),
-    ...(features.hasAdminWorkspace ||
-    features.parent ||
-    features.family ||
-    features.playlists ||
-    features.contributions ||
-    features.forms
-      ? [
-          {
-            label: "Role workspace",
-            icon: <LayoutGrid />,
-            tab: "workspace" as const,
-          },
-        ]
-      : []),
-    { label: "My profile", icon: <UserRound />, tab: "profile" },
+  } & ({ tab: Tab } | { href: string });
+
+  const entries: Entry[] = [
+    { label: "Dashboard", icon: <Gauge />, tab: "home" },
   ];
+  if (features.performance)
+    entries.push({ label: "My Performance", icon: <BarChart3 />, tab: "performance" });
+  if (features.contributions && !features.financeDpt)
+    entries.push({ label: "My Contribution", icon: <HandCoins />, tab: "finance" });
+  if (features.family && !features.socialDpt)
+    entries.push({ label: "My Family", icon: <Home />, tab: "social" });
+  if (features.bible)
+    entries.push({ label: "Read Bible", icon: <BookOpen />, tab: "bible" });
+  if (features.forms && !features.intercessionDpt)
+    entries.push({ label: "Forms", icon: <FileText />, tab: "forms" });
+  if ((features.playlists || features.managePlaylists) && !features.musicDpt)
+    entries.push({ label: "Playlists & Songs", icon: <ListMusic />, tab: "music" });
+  if (features.announcements || features.announcementsManage)
+    entries.push({ label: "Announcements", icon: <Megaphone />, tab: "announcements" });
+  entries.push({ label: "Community Chat", icon: <MessageCircle />, tab: "community" });
+  if (features.permission)
+    entries.push({
+      label: features.disciplineDpt ? "Permission Requests" : "Permission Request",
+      icon: <MailOpen />,
+      tab: "permission",
+      badge: features.disciplineDpt ? pendingPermissionsCount : undefined,
+    });
+  if (features.parent)
+    entries.push({ label: "Parent Dashboard", icon: <UserCheck />, href: "/admin/parent" });
+  if (features.usersDpt)
+    entries.push({ label: "User Management", icon: <Users />, tab: "users" });
+  if (features.musicDpt)
+    entries.push({ label: "Music and Evangelism DPT", icon: <Music />, tab: "music" });
+  if (features.intercessionDpt)
+    entries.push({ label: "Intercession & Spiritual DPT", icon: <HandCoins />, tab: "forms" });
+  if (features.socialDpt)
+    entries.push({ label: "Social Fellowship DPT", icon: <ClipboardList />, tab: "social" });
+  if (features.disciplineDpt)
+    entries.push({ label: "Discipline DPT", icon: <Gavel />, tab: "discipline" });
+  if (features.financeDpt)
+    entries.push({ label: "Financial DPT", icon: <BarChart3 />, tab: "finance" });
+  if (features.settings)
+    entries.push({ label: "Settings", icon: <UserRound />, tab: "settings" });
+  if (
+    features.hasAdminWorkspace || features.parent || features.family ||
+    features.playlists || features.contributions || features.forms
+  )
+    entries.push({ label: "Role workspace", icon: <LayoutGrid />, tab: "workspace" });
+  entries.push({ label: "My profile", icon: <UserRound />, tab: "profile" });
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Navigation menu"
-      onKeyDown={(event) => {
-        if (event.key === "Escape") onClose();
-      }}
-      className="fixed inset-0 z-50 mx-auto max-w-md bg-slate-950/40"
-      onClick={onClose}
-    >
+    <>
+      {open && (
+        <div className="fixed inset-0 z-[45] bg-black/35" onClick={onClose} />
+      )}
       <aside
-        className="h-full w-[87%] max-w-[350px] overflow-y-auto overscroll-contain pb-[env(safe-area-inset-bottom)] bg-white shadow-2xl"
-        onClick={(event) => event.stopPropagation()}
+        id="mobile-menu"
+        inert={!open}
+        aria-label="Navigation menu"
+        className={`admin-sidebar mobile-menu-sheet mx-auto max-w-md ${open ? "open" : ""}`}
       >
-        <div className="bg-gradient-to-br from-blue-950 to-blue-700 p-5 text-white">
-          <div className="flex items-center justify-between">
-            <p className="text-xs font-bold uppercase tracking-[.16em] text-blue-200">
-              Reverence
-            </p>
-            <button
-              className="grid size-10 place-items-center rounded-full bg-white/10"
-              onClick={onClose}
-              aria-label="Close menu"
-            >
-              <X className="size-5" />
-            </button>
-          </div>
-          <div className="mt-5 flex items-center gap-3">
-            <span className="grid size-11 shrink-0 place-items-center rounded-full bg-amber-200 text-sm font-bold text-amber-900">
-              {user.name.slice(0, 2).toUpperCase()}
-            </span>
-            <div className="min-w-0">
-              <b className="block truncate">{user.name}</b>
-              <p className="mt-0.5 truncate text-xs text-blue-100">
-                {roleLabel}
-              </p>
-            </div>
-          </div>
+        <div className="flex shrink-0 items-center gap-3 bg-linear-to-r from-blue-700 to-blue-600 px-4 py-4 text-white">
+          <Image src="/logo.png" alt="" width={42} height={42} className="h-10 w-auto object-contain" />
+          <h2 className="font-bold">Reverence<br />Worship Team</h2>
         </div>
-        <nav className="p-3">
-          {entries.map((entry) => (
-            <button
-              key={entry.label}
-              onClick={() => onNavigate(entry.tab)}
-              className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-semibold text-slate-700 hover:bg-blue-50"
-            >
-              <span className="text-blue-700">{entry.icon}</span>
-              <span className="flex-1">{entry.label}</span>
-              {entry.badge ? (
-                <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">
-                  {entry.badge}
-                </span>
-              ) : null}
-              <ChevronRight className="size-4 text-slate-300" />
-            </button>
-          ))}
+        <nav className="admin-sidebar-nav space-y-1 overflow-y-auto overscroll-contain px-3 py-3">
+          {entries.map((entry) =>
+            "href" in entry ? (
+              <a key={entry.href} href={entry.href} className="admin-nav-item">
+                {entry.icon}
+                <span>{entry.label}</span>
+              </a>
+            ) : (
+              <button
+                key={entry.tab}
+                onClick={() => onNavigate(entry.tab)}
+                aria-current={entry.tab === activeTab ? "page" : undefined}
+                className={`admin-nav-item w-full text-left ${entry.tab === activeTab ? "active" : ""}`}
+              >
+                {entry.icon}
+                <span className="flex-1">{entry.label}</span>
+                {entry.badge ? (
+                  <b className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] text-amber-800">
+                    {entry.badge}
+                  </b>
+                ) : null}
+              </button>
+            ),
+          )}
           <div className="my-2 border-t border-slate-100" />
           <button
             onClick={onSignOut}
-            className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-semibold text-rose-700 hover:bg-rose-50"
+            className="flex min-h-9 w-full items-center gap-2.5 rounded-lg px-3 text-xs font-medium text-rose-700 hover:bg-rose-50"
           >
-            <LogOut className="size-5" />
+            <LogOut className="size-4" />
             Sign out
           </button>
         </nav>
       </aside>
-    </div>
+    </>
   );
 }
 

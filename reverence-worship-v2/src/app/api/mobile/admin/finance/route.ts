@@ -6,6 +6,7 @@ import {
 import { mobileAdminPermission } from "@/lib/mobile-admin";
 import { prisma } from "@/lib/prisma";
 import { getCurrentPeriod } from "@/lib/current-period";
+import { calculateAvailableBalance } from "@/lib/finance-rules";
 import { excludeSuperAdminUserWhere } from "@/lib/system-account-rules";
 
 export async function GET(request: Request) {
@@ -17,12 +18,16 @@ export async function GET(request: Request) {
     );
   try {
     const currentPeriod = await getCurrentPeriod();
-    const [payments, events, contributions, expenses, families, activeUsers] =
+    const completed = { status: "completed", year: currentPeriod.year };
+    const period = { gte: currentPeriod.databaseFromDate, lte: currentPeriod.databaseToDate };
+    const inPeriod = { paymentDate: period, status: { not: "voided" } };
+    const [payments, events, contributions, expenses, families, activeUsers,
+      paymentGroups, expenseGroups, activeEvents, settings, members, eventPayments, gifts, sponsors] =
       await withDatabaseRetry(() =>
         Promise.all([
           prisma.payment.findMany({
-            where: { status: "completed", year: currentPeriod.year },
-            orderBy: { paymentDate: "desc" },
+            where: completed,
+            orderBy: [{ paymentDate: "desc" }, { id: "desc" }],
             take: 500,
             select: {
               id: true,
@@ -112,22 +117,63 @@ export async function GET(request: Request) {
               },
             },
           }),
+          // Summary and member totals must not depend on the recent list limits.
+          prisma.payment.groupBy({
+            by: ["userId", "term"],
+            where: completed,
+            _sum: { amount: true },
+            _count: { _all: true },
+          }),
+          prisma.expense.groupBy({
+            by: ["status"],
+            where: { date: period },
+            _sum: { amount: true },
+          }),
+          prisma.contributionEvent.count({ where: { status: "active" } }),
+          prisma.financeTermSetting.findFirst({
+            where: { currentYear: currentPeriod.year },
+            select: { openingBalance: true },
+          }),
+          // Match the website's current balance, including periods spanning two calendar years.
+          prisma.payment.aggregate({ where: inPeriod, _sum: { amount: true } }),
+          prisma.eventContributionPayment.aggregate({ where: inPeriod, _sum: { amount: true } }),
+          prisma.gift.aggregate({ where: { date: period }, _sum: { receivedAmount: true } }),
+          prisma.sponsorPayment.aggregate({ where: { paymentDate: period }, _sum: { amount: true } }),
         ]),
       );
     const paymentTotals = new Map<
       string,
       { total: number; terms: Record<number, number> }
     >();
-    for (const payment of payments) {
+    let paymentCount = 0;
+    for (const payment of paymentGroups) {
+      const amount = Number(payment._sum.amount ?? 0);
+      paymentCount += payment._count._all;
       if (payment.userId == null) continue;
-      const key = `${payment.userId}:${payment.year}`;
+      const key = `${payment.userId}:${currentPeriod.year}`;
       const current = paymentTotals.get(key) ?? { total: 0, terms: {} };
-      current.total += Number(payment.amount);
+      current.total += amount;
       if (payment.term)
         current.terms[payment.term] =
-          (current.terms[payment.term] ?? 0) + Number(payment.amount);
+          (current.terms[payment.term] ?? 0) + amount;
       paymentTotals.set(key, current);
     }
+    const openingBalance = Number(settings?.openingBalance ?? 0);
+    const received = Number(members._sum.amount ?? 0);
+    const eventIncome = Number(eventPayments._sum.amount ?? 0);
+    const giftIncome = Number(gifts._sum.receivedAmount ?? 0);
+    const sponsorIncome = Number(sponsors._sum.amount ?? 0);
+    const expenseTotals = expenseGroups.map((group) => ({
+      status: group.status ?? "pending",
+      amount: Number(group._sum.amount ?? 0),
+    }));
+    const accountBalance = calculateAvailableBalance({
+      openingBalance,
+      memberIncome: received + eventIncome,
+      giftIncome,
+      sponsorIncome,
+      expenses: expenseTotals,
+    });
     const familyByUser = new Map<number, string>();
     for (const family of families)
       for (const member of family.members)
@@ -137,6 +183,22 @@ export async function GET(request: Request) {
     );
     return NextResponse.json(
       {
+        summary: {
+          year: currentPeriod.year,
+          period: currentPeriod.label,
+          accountBalance,
+          openingBalance,
+          eventIncome,
+          giftIncome,
+          sponsorIncome,
+          received,
+          paymentCount,
+          approved: expenseTotals.reduce((sum, item) =>
+            ["approved", "void_pending"].includes(item.status) ? sum + item.amount : sum, 0),
+          pending: expenseTotals.reduce((sum, item) =>
+            item.status === "pending" ? sum + item.amount : sum, 0),
+          activeEvents,
+        },
         families: families.map((family) => family.name),
         payments: payments.map((item) => ({
           id: item.id,

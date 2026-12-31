@@ -1,5 +1,8 @@
 "use client";
 
+import {
+  FinanceNavigation, FinanceOverview, financeDate, financeLabel, type FinanceSection,
+} from "./mobile-finance-overview";
 import { MobileContributions } from "./mobile-contributions";
 import { MobileMusicRow } from "./mobile-music-row";
 import { MobilePlaylists } from "./mobile-playlists";
@@ -74,6 +77,20 @@ export type SongItem = {
 };
 
 export type AdminFinanceData = {
+  summary: {
+    year: number;
+    period: string;
+    accountBalance: number;
+    openingBalance: number;
+    eventIncome: number;
+    giftIncome: number;
+    sponsorIncome: number;
+    received: number;
+    paymentCount: number;
+    approved: number;
+    pending: number;
+    activeEvents: number;
+  };
   families?: string[];
   payments: Array<{
     id: number;
@@ -1879,26 +1896,30 @@ function LyricsReader({
 }
 
 export function MobileFinanceView({
+  personal,
+  onSelectAdmin,
   showAdminFinance,
   showContributions,
   request,
-  adminFinance,
 }: {
+  personal: boolean;
+  onSelectAdmin: (admin: boolean) => void;
   showAdminFinance: boolean;
   showContributions: boolean;
-  request: React.ComponentProps<typeof MobileContributions>["request"];
-  adminFinance: AdminFinanceData | null;
+  request: React.ComponentProps<typeof MobileContributions>["request"] & FinanceRequest;
 }) {
-  const [personal, setPersonal] = useState(!showAdminFinance);
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       {showAdminFinance && showContributions ? (
         <div className="flex gap-1 rounded-xl bg-slate-200 p-1 text-xs font-bold">
-          {["Finance", "My Contributions"].map((label, index) => (
+          {[
+            { label: "My Contributions", admin: false },
+            { label: "Finance", admin: true },
+          ].map(({ label, admin }) => (
             <button
               key={label}
-              aria-pressed={personal === Boolean(index)}
-              onClick={() => setPersonal(Boolean(index))}
+              aria-pressed={personal === !admin}
+              onClick={() => onSelectAdmin(admin)}
               className="flex-1 rounded-lg text-slate-600 aria-pressed:bg-white aria-pressed:text-blue-700 aria-pressed:shadow-sm"
             >
               {label}
@@ -1907,7 +1928,7 @@ export function MobileFinanceView({
         </div>
       ) : null}
       {showAdminFinance && !personal ? (
-        <AdminFinanceView adminFinance={adminFinance} />
+        <AdminFinanceView request={request} />
       ) : null}
       {showContributions && personal ? (
         <MobileContributions request={request} />
@@ -1916,98 +1937,50 @@ export function MobileFinanceView({
   );
 }
 
-function AdminFinanceView({
-  adminFinance,
-}: {
-  adminFinance: AdminFinanceData | null;
-}) {
-  const tabs = [
-    "overview",
-    "settings",
-    "contributions",
-    "payments",
-    "partners",
-    "expenses",
-  ] as const;
-  const [section, setSection] = useState<(typeof tabs)[number]>("overview");
-  const money = (value: number) => value.toLocaleString() + " RWF";
-  const labels: Record<(typeof tabs)[number], string> = {
-    overview: "Overview",
-    settings: "Settings",
-    contributions: "Contrib.",
-    payments: "Payments",
-    partners: "Partners",
-    expenses: "Expenses",
-  };
+type FinanceRequest = (path: string, options: RequestInit) => Promise<AdminFinanceData>;
+
+function AdminFinanceView({ request }: { request: FinanceRequest }) {
+  const [section, setSection] = useState<FinanceSection>("overview");
+  const [adminFinance, setAdminFinance] = useState<AdminFinanceData | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    request("/api/mobile/admin/finance", { signal: controller.signal })
+      .then((data) => {
+        if (!controller.signal.aborted) setAdminFinance(data);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setFailed(true);
+      });
+    return () => controller.abort();
+  }, [request, attempt]);
+
   const [termYear, setTermYear] = useState("2027");
   const [termCount, setTermCount] = useState(3);
   const [termAllocations, setTermAllocations] = useState([40, 30, 30]);
-  const payments = adminFinance?.payments ?? [];
-  const expenses = adminFinance?.expenses ?? [];
-  return (
-    <div className="space-y-4">
-      <div
-        role="tablist"
-        aria-label="Finance sections"
-        className="flex gap-1 overflow-x-auto rounded-2xl border border-slate-200 bg-white p-1 shadow-sm"
+  if (failed) return (
+    <div role="alert" className="rounded-2xl bg-white p-5 text-center text-sm">
+      Unable to load finance records.
+      <button
+        onClick={() => { setFailed(false); setAttempt((value) => value + 1); }}
+        className="mx-auto mt-3 block rounded-xl bg-blue-700 px-5 font-semibold text-white"
       >
-        {tabs.map((tab) => (
-          <button
-            key={tab}
-            type="button"
-            role="tab"
-            aria-selected={section === tab}
-            onClick={() => setSection(tab)}
-            className={`min-h-10 shrink-0 rounded-xl px-3 text-[11px] font-bold ${section === tab ? "bg-blue-700 text-white" : "text-slate-600"}`}
-          >
-            {labels[tab]}
-          </button>
-        ))}
-      </div>
-      {section === "overview" ? (
-        <>
-          {adminFinance ? (
-            <div className="grid grid-cols-2 gap-2.5">
-              <FinanceMetric
-                label="Payments received"
-                value={money(
-                  payments.reduce((sum, item) => sum + item.amount, 0),
-                )}
-                tone="emerald"
-              />
-              <FinanceMetric
-                label="Expenses"
-                value={money(
-                  expenses.reduce((sum, item) => sum + item.amount, 0),
-                )}
-                tone="rose"
-              />
-              <FinanceMetric
-                label="Active events"
-                value={String(adminFinance.events.length)}
-                tone="blue"
-              />
-              <FinanceMetric
-                label="Contributions"
-                value={String(adminFinance.contributions.length)}
-                tone="amber"
-              />
-            </div>
-          ) : null}
-          {adminFinance ? (
-            <FinanceList title="Recent Payments">
-              {payments.slice(0, 8).map((item) => (
-                <FinanceRow
-                  key={item.id}
-                  title={item.member}
-                  meta={`${item.date} · ${item.method}`}
-                  amount={money(item.amount)}
-                />
-              ))}
-            </FinanceList>
-          ) : null}
-        </>
-      ) : null}
+        Try again
+      </button>
+    </div>
+  );
+  if (!adminFinance) return (
+    <p role="status" className="flex items-center justify-center gap-2 py-10 text-sm text-slate-600">
+      <LoaderCircle className="size-5 animate-spin text-blue-600" /> Loading finance records
+    </p>
+  );
+
+  return (
+    <div className="space-y-3">
+      <FinanceNavigation section={section} onSelect={setSection} />
+      {section === "overview" && <FinanceOverview data={adminFinance} onSelect={setSection} />}
       {section === "settings" ? (
         <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
           <div className="flex items-start justify-between">
@@ -2105,78 +2078,12 @@ function AdminFinanceView({
           </div>
         </section>
       ) : null}
-      {section === "contributions" && adminFinance ? (
-        <>
-          <MobileContributionManagement data={adminFinance} />
-          <div className="hidden">
-            <FinanceList title="Member Contributions">
-              {adminFinance.contributions.map((item) => (
-                <FinanceRow
-                  key={item.id}
-                  title={item.member}
-                  meta={`${item.year} · ${item.status}`}
-                  amount={money(item.annual_amount)}
-                />
-              ))}
-            </FinanceList>
-          </div>
-        </>
-      ) : null}
-      {section === "payments" && adminFinance ? (
-        <>
-          <MobilePaymentsManagement payments={payments} />
-          {/* <FinanceList title="All Completed Payments">
-          {payments.map((item) => (
-            <FinanceRow
-              key={item.id}
-              title={item.member}
-              meta={`${item.date} · ${item.method}`}
-              amount={money(item.amount)}
-            />
-          ))}
-        </FinanceList> */}
-        </>
-      ) : null}
-      {false && section === "partners" && adminFinance ? (
-        <FinanceList title="Active Contribution Events">
-          {adminFinance?.events.map((item) => (
-            <article
-              key={item.id}
-              className="rounded-xl border border-slate-100 p-3"
-            >
-              <b className="text-sm">{item.title}</b>
-              {item.description ? (
-                <p className="mt-1 text-xs text-slate-600">
-                  {item.description}
-                </p>
-              ) : null}
-              <p className="mt-2 text-xs font-semibold text-blue-700">
-                Goal: {money(item.goal_amount)} · Suggested:{" "}
-                {money(item.suggested_amount)}
-              </p>
-            </article>
-          ))}
-        </FinanceList>
-      ) : null}
-      {section === "partners" && adminFinance ? (
-        <MobilePartnersManagement contributions={adminFinance.contributions} />
-      ) : null}
-      {section === "expenses" && adminFinance ? (
-        <MobileExpensesManagement expenses={expenses} />
-      ) : null}
-      {section === "expenses" && adminFinance ? (
-        <FinanceList title="Expenses">
-          {expenses.map((item) => (
-            <FinanceRow
-              key={item.id}
-              title={item.category || "Expense"}
-              meta={`${item.date || "No date"} · ${item.status}`}
-              amount={money(item.amount)}
-              tone="rose"
-            />
-          ))}
-        </FinanceList>
-      ) : null}
+      {section === "contributions" && <MobileContributionManagement data={adminFinance} />}
+      {section === "payments" && (
+        <MobilePaymentsManagement payments={adminFinance.payments} count={adminFinance.summary.paymentCount} />
+      )}
+      {section === "partners" && <MobilePartnersManagement contributions={adminFinance.contributions} />}
+      {section === "expenses" && <MobileExpensesManagement expenses={adminFinance.expenses} />}
     </div>
   );
 }
@@ -2289,11 +2196,40 @@ function MobilePartnersManagement({
   );
 }
 
+function FinanceDates({ from, to, onFrom, onTo }: {
+  from: string;
+  to: string;
+  onFrom: (date: string) => void;
+  onTo: (date: string) => void;
+}) {
+  return (
+    <div className="grid gap-2 min-[400px]:grid-cols-2">
+      <label className="text-xs font-medium text-slate-600">
+        From
+        <input type="date" value={from} max={to || undefined} onChange={(event) => onFrom(event.target.value)}
+          className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-2 text-slate-900" />
+      </label>
+      <label className="text-xs font-medium text-slate-600">
+        To
+        <input type="date" value={to} min={from || undefined} onChange={(event) => onTo(event.target.value)}
+          className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-2 text-slate-900" />
+      </label>
+    </div>
+  );
+}
+
+function inFinanceRange(date: string | null, from: string, to: string) {
+  if (!from && !to) return true;
+  return date !== null && (!from || date >= from) && (!to || date <= to);
+}
+
 function MobileExpensesManagement({
   expenses,
 }: {
   expenses: AdminFinanceData["expenses"];
 }) {
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
   const [status, setStatus] = useState("all");
   const [approver, setApprover] = useState("all");
   const approvers = Array.from(
@@ -2305,34 +2241,24 @@ function MobileExpensesManagement({
   );
   const filtered = expenses.filter(
     (item) =>
+      inFinanceRange(item.date, from, to) &&
       (status === "all" || item.status === status) &&
       (approver === "all" || item.approver === approver),
   );
-  const total = filtered.reduce((sum, item) => sum + item.amount, 0);
+  const total = filtered.filter((item) => ["approved", "pending", "void_pending"].includes(item.status))
+    .reduce((sum, item) => sum + item.amount, 0);
   const approved = filtered
-    .filter((item) => item.status === "approved")
+    .filter((item) => item.status === "approved" || item.status === "void_pending")
     .reduce((sum, item) => sum + item.amount, 0);
   const pending = filtered
     .filter((item) => item.status === "pending")
     .reduce((sum, item) => sum + item.amount, 0);
   return (
     <section className="space-y-3">
-      <div className="grid grid-cols-2 gap-2">
-        <label className="text-[10px] text-slate-500">
-          From
-          <input
-            type="date"
-            className="mt-1 w-full rounded-lg border border-slate-200 p-2 text-xs"
-          />
-        </label>
-        <label className="text-[10px] text-slate-500">
-          To
-          <input
-            type="date"
-            className="mt-1 w-full rounded-lg border border-slate-200 p-2 text-xs"
-          />
-        </label>
-      </div>
+      <FinanceDates from={from} to={to} onFrom={setFrom} onTo={setTo} />
+      <p className="text-xs text-slate-600">
+        {expenses.length === 100 ? "Filters and totals cover the latest 100 expenses across all years." : "Expenses across all years"}
+      </p>
       <div className="flex items-center justify-between">
         <h2 className="text-lg font-bold">Expenses</h2>
         <button
@@ -2363,9 +2289,10 @@ function MobileExpensesManagement({
             onChange={(event) => setStatus(event.target.value)}
             className="mt-1 w-full rounded-lg border border-slate-200 p-2.5 text-sm"
           >
-            <option value="all">All Status</option>
-            <option value="pending">Pending</option>
-            <option value="approved">Approved</option>
+            <option value="all">All statuses</option>
+            {Array.from(new Set(expenses.map((expense) => expense.status))).map((value) => (
+              <option key={value} value={value}>{financeLabel(value)}</option>
+            ))}
           </select>
         </label>
         <label className="mt-3 block text-xs text-slate-600">
@@ -2386,12 +2313,15 @@ function MobileExpensesManagement({
           onClick={() => {
             setStatus("all");
             setApprover("all");
+            setFrom("");
+            setTo("");
           }}
           className="mt-2 text-xs text-slate-500"
         >
           Reset
         </button>
       </div>
+      {!filtered.length && <p className="py-4 text-center text-sm text-slate-600">No matching expenses.</p>}
       <div className="space-y-2">
         {filtered.map((item, index) => (
           <article
@@ -2400,12 +2330,12 @@ function MobileExpensesManagement({
           >
             <div className="flex justify-between text-[10px] text-slate-500">
               <span>
-                #{index + 1} · {item.date || "—"}
+                #{index + 1} · {financeDate(item.date)}
               </span>
               <span
                 className={`rounded-full px-2 py-1 ${item.status === "approved" ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}
               >
-                {item.status}
+                {financeLabel(item.status)}
               </span>
             </div>
             <p className="mt-2 text-sm font-semibold">
@@ -2427,9 +2357,13 @@ function moneyShort(value: number) {
 
 function MobilePaymentsManagement({
   payments,
+  count,
 }: {
+  count: number;
   payments: AdminFinanceData["payments"];
 }) {
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
   const [search, setSearch] = useState("");
   const [details, setDetails] = useState<
     AdminFinanceData["payments"][number] | null
@@ -2438,36 +2372,28 @@ function MobilePaymentsManagement({
     AdminFinanceData["payments"][number] | null
   >(null);
   const filtered = payments.filter((payment) =>
-    payment.member.toLowerCase().includes(search.toLowerCase()),
+    inFinanceRange(payment.date, from, to) && payment.member.toLowerCase().includes(search.trim().toLowerCase()),
   );
   const total = filtered.reduce((sum, payment) => sum + payment.amount, 0);
   return (
     <section className="space-y-3">
-      <div className="grid grid-cols-2 gap-2">
-        <label className="text-[10px] text-slate-500">
-          From
-          <input
-            type="date"
-            className="mt-1 w-full rounded-lg border border-slate-200 p-2 text-xs"
-          />
-        </label>
-        <label className="text-[10px] text-slate-500">
-          To
-          <input
-            type="date"
-            className="mt-1 w-full rounded-lg border border-slate-200 p-2 text-xs"
-          />
-        </label>
-      </div>
+      <FinanceDates from={from} to={to} onFrom={setFrom} onTo={setTo} />
       <input
         value={search}
         onChange={(event) => setSearch(event.target.value)}
+        aria-label="Search by member name"
         placeholder="Search by member name..."
         className="w-full rounded-lg border border-slate-200 p-2.5 text-xs"
       />
-      <button className="hidden rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white">
-        ▣ Export Excel
-      </button>
+      {count > payments.length && (
+        <p className="text-xs text-slate-600">Filters and totals cover the latest {payments.length} of {count} payments.</p>
+      )}
+      {(from || to || search) && (
+        <button type="button" className="text-xs font-semibold text-blue-700"
+          onClick={() => { setFrom(""); setTo(""); setSearch(""); }}>
+          Clear filters
+        </button>
+      )}
       <div className="grid grid-cols-2 gap-2">
         <FinanceMetric
           label="Total Payments"
@@ -2481,22 +2407,23 @@ function MobilePaymentsManagement({
         />
       </div>
       <div className="space-y-2">
-        {filtered.map((payment, index) => (
+        {!filtered.length && <p className="py-4 text-center text-sm text-slate-600">No matching payments.</p>}
+        {filtered.map((payment) => (
           <article
             key={payment.id}
             className="rounded-xl border border-slate-100 bg-white p-3 shadow-sm"
           >
             <div className="flex justify-between">
               <span className="text-[10px] text-slate-400">
-                #{index + 1}　{payment.date}
+                #{payment.id} · {financeDate(payment.date)}
               </span>
               <span className="rounded-full bg-purple-50 px-2 py-1 text-[10px] text-purple-600">
-                {payment.method}
+                {financeLabel(payment.method)}
               </span>
             </div>
             <h3 className="mt-2 text-sm font-semibold">{payment.member}</h3>
             <p className="text-[10px] text-slate-500">
-              Year {payment.year} · {payment.method}
+              Year {payment.year} · {payment.term ? `Term ${payment.term}` : "Unassigned"}
             </p>
             <div className="mt-2 flex items-center justify-between">
               <span className="text-xs font-bold text-emerald-600">
@@ -2564,7 +2491,7 @@ function MobilePaymentsManagement({
               </div>
               <div>
                 <dt className="text-slate-500">Payment Method</dt>
-                <dd>{details.method}</dd>
+                <dd>{financeLabel(details.method)}</dd>
               </div>
             </dl>
             <div className="mt-4 rounded-lg bg-slate-50 p-3 text-xs">
@@ -3291,49 +3218,10 @@ function FinanceMetric({
   };
   return (
     <div className={`rounded-lg p-2 ${colors[tone]}`}>
-      <p className="text-[8px] font-semibold uppercase tracking-wide text-slate-500">
+      <p className="text-[10px] font-semibold text-slate-500">
         {label}
       </p>
       <p className="mt-0.5 text-xs font-bold tabular-nums">{value}</p>
     </div>
-  );
-}
-function FinanceList({
-  title,
-  children,
-}: {
-  title: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-      <h2 className="text-sm font-bold text-slate-900">{title}</h2>
-      <div className="mt-2.5 grid gap-2">{children}</div>
-    </section>
-  );
-}
-function FinanceRow({
-  title,
-  meta,
-  amount,
-  tone = "emerald",
-}: {
-  title: string;
-  meta: string;
-  amount: string;
-  tone?: "emerald" | "rose";
-}) {
-  return (
-    <article className="flex items-center justify-between gap-2 border-t border-slate-100 pt-3">
-      <div>
-        <b className="block text-xs text-slate-900">{title}</b>
-        <span className="text-[11px] text-slate-500">{meta}</span>
-      </div>
-      <b
-        className={`text-sm tabular-nums ${tone === "rose" ? "text-rose-700" : "text-emerald-700"}`}
-      >
-        {amount}
-      </b>
-    </article>
   );
 }

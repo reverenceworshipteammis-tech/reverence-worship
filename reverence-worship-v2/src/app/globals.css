@@ -419,7 +419,8 @@ input {
   transition: all 0.3s ease;
 }
 
-.admin-nav-icon {
+.admin-nav-icon,
+.mobile-menu-sheet .admin-nav-item > svg {
   margin-top: 1px;
   width: 18px;
   height: 18px;
@@ -981,6 +982,37 @@ input {
 @keyframes permission-sheet-in {
   from { transform: translateY(100%); }
   to { transform: translateY(0); }
+}
+
+.mobile-menu-sheet {
+  padding-bottom: var(--dock-height);
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.mobile-menu-sheet.open {
+  pointer-events: auto;
+}
+
+@media (min-width: 1024px) {
+  .mobile-menu-sheet {
+    top: auto;
+    right: 0;
+    width: 100%;
+    max-height: calc(100vh - 96px);
+    border-radius: 16px 16px 0 0;
+    transform: translateY(100%);
+  }
+
+  .mobile-menu-sheet.open {
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mobile-menu-sheet {
+    transition: none;
+  }
 }
 
 .mobile-shell {

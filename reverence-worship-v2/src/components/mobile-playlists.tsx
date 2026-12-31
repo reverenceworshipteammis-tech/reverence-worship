@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ChevronLeft, ChevronRight, Download, ListMusic, LoaderCircle, Minus, Plus, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, ListMusic, LoaderCircle, Minus, Plus, Trash2, X } from "lucide-react";
 import { downloadPlaylistImage, type PlaylistSummary } from "@/lib/playlist-image";
 import { playlistDisplayGroups, MAX_PLAYLIST_SERVICES } from "@/lib/playlist-rules";
 import { MobileMusicRow } from "./mobile-music-row";
@@ -53,6 +53,7 @@ export function MobilePlaylists({ request, onSongSelect, canManagePlaylists, can
   const renaming = originalName !== null;
   const [sectionTitles, setSectionTitles] = useState<string[]>([]);
   const sectionNumbers = Array.from({ length: serviceCount }, (_, i) => i + 1).concat(SHARED);
+  const activeLabel = sectionTitles[activeService]?.trim() || (activeService === SHARED ? "Hymns" : "Service " + activeService);
   const previewGroups = viewing ? playlistDisplayGroups(viewing.serviceCount, viewing.sessions, viewing.sectionTitles) : [];
 
   useEffect(() => {
@@ -88,6 +89,21 @@ export function MobilePlaylists({ request, onSongSelect, canManagePlaylists, can
     setSectionTitles((current) => Array.from({ length: nextCount + 1 }, (_, i) => current[i] ?? ""));
     setServiceCount(nextCount);
     setActiveService((current) => Math.min(current, nextCount));
+    setCreateError("");
+  }
+
+  function removeSession() {
+    if (activeService === SHARED || serviceCount <= 1 || createBusy) return;
+    const count = songLists[activeService].filter((song) => song.title.trim()).length;
+    const message = `Remove "${activeLabel}" (${count} ${count === 1 ? "song" : "songs"}) from this playlist? Songs will stay in the library.`;
+    if (!window.confirm(message)) return;
+
+    setSongLists((lists) => lists.filter((_, index) => index !== activeService));
+    setSectionTitles((titles) => titles.filter((_, index) => index !== activeService));
+    setServiceCount(serviceCount - 1);
+    setActiveService(Math.min(activeService, serviceCount - 1));
+    setCountInput(null);
+    setOriginalName(null);
     setCreateError("");
   }
 
@@ -396,11 +412,20 @@ export function MobilePlaylists({ request, onSongSelect, canManagePlaylists, can
                   </label>
                 )}
               </div>
-              <section className="space-y-3" aria-label={sectionTitles[activeService]?.trim() || (activeService === SHARED ? "Hymns" : "Service " + activeService + " songs")}>
+              <section className="space-y-3" aria-label={activeLabel}>
+                {activeService !== SHARED && serviceCount > 1 && (
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="min-w-0 truncate text-sm font-semibold text-blue-950">{activeLabel}</h3>
+                    <button type="button" onClick={removeSession}
+                      className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl bg-rose-50 px-3 text-xs font-semibold text-rose-700 hover:bg-rose-100">
+                      <Trash2 className="size-4" aria-hidden /> Remove session
+                    </button>
+                  </div>
+                )}
                 {activeService === SHARED ? (
                   <HymnPicker request={request} songs={songLists[SHARED]} onChange={updateSongs} />
                 ) : (
-                  <PlaylistSongEditor key={activeService} songs={songLists[activeService]} onChange={updateSongs} />
+                  <PlaylistSongEditor key={`${serviceCount}-${activeService}`} songs={songLists[activeService]} onChange={updateSongs} />
                 )}
               </section>
             </fieldset>
