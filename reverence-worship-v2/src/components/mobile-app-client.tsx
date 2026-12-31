@@ -1297,20 +1297,23 @@ export function MobileAppClient() {
 
   if (loading) {
     return (
-      <main className="grid min-h-dvh place-items-center bg-white px-6 text-slate-700">
-        <div className="flex flex-col items-center gap-4">
+      <main className="grid min-h-dvh place-items-center bg-[linear-gradient(145deg,#0b3b91_0%,#1769d1_52%,#eaf3ff_52%,#ffffff_100%)] px-6 text-slate-800">
+        <div className="flex w-full max-w-xs flex-col items-center rounded-[2rem] bg-white/95 px-8 py-9 text-center shadow-[0_24px_70px_rgba(4,31,86,.28)] backdrop-blur">
           <Image
-            src="/logo_title_icon.png"
+            src="/reverence-logo-transparent.png"
             alt="Reverence Worship Team"
-            width={88}
-            height={88}
+            width={240}
+            height={106}
             priority
-            className="size-20 rounded-2xl object-contain"
+            className="h-auto w-full max-w-[210px] object-contain"
           />
-          <LoaderCircle
-            className="size-6 animate-spin text-blue-600"
-            aria-label="Loading"
-          />
+          <div className="mt-6 flex items-center gap-2 text-xs font-semibold text-slate-500">
+            <LoaderCircle
+              className="size-4 animate-spin text-blue-600"
+              aria-label="Loading"
+            />
+            Preparing your app…
+          </div>
         </div>
       </main>
     );

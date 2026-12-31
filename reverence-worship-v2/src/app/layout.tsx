@@ -45,6 +45,16 @@ export default function RootLayout({
       lang="en"
       className={`${dmSans.variable} ${playfair.variable} h-full antialiased`}
     >
+      <head>
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `(() => {
+              const standalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+              if (standalone && window.location.pathname === '/') window.location.replace('/app');
+            })();`,
+          }}
+        />
+      </head>
       <body className="min-h-full flex flex-col">{children}</body>
     </html>
   );
