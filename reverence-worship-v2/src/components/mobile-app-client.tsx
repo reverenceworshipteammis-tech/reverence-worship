@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic";
 import Image from "next/image";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   BarChart3,
   Bell,
@@ -2660,6 +2660,7 @@ function CommunityView({
   const newestId = posts[0]?.id;
   const [openActionId, setOpenActionId] = useState<number | null>(null);
   const [imageUrls, setImageUrls] = useState<Record<number, string>>({});
+  const swipeStartX = useRef<number | null>(null);
   useEffect(() => {
     window.scrollTo({
       top: newestId ? document.body.scrollHeight : 0,
@@ -2724,6 +2725,17 @@ function CommunityView({
             <article
               key={post.id}
               className={`group flex gap-2 ${mine ? "flex-row-reverse" : ""}`}
+              onTouchStart={(event) => {
+                swipeStartX.current = event.touches[0]?.clientX ?? null;
+              }}
+              onTouchEnd={(event) => {
+                const start = swipeStartX.current;
+                swipeStartX.current = null;
+                const end = event.changedTouches[0]?.clientX;
+                if (start === null || end === undefined) return;
+                const delta = end - start;
+                if (Math.abs(delta) >= 70) onReply(post);
+              }}
               onMouseLeave={() =>
                 setOpenActionId((current) =>
                   current === post.id ? null : current,
@@ -2845,7 +2857,7 @@ function CommunityView({
                   </span>
                 ) : null}
                 <div
-                  className={`absolute right-1 top-5 z-10 transition-opacity ${openActionId === post.id ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100"}`}
+                  className={`absolute -right-3 top-0 z-10 transition-opacity ${openActionId === post.id ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100"}`}
                 >
                   <button
                     type="button"
@@ -2854,25 +2866,23 @@ function CommunityView({
                         current === post.id ? null : post.id,
                       )
                     }
-                    className="grid size-7 place-items-center rounded-md border border-slate-200 bg-white text-slate-600 shadow-sm hover:bg-slate-50"
+                    className="grid size-7 place-items-center rounded-md border-0 bg-transparent text-slate-500 shadow-none hover:bg-slate-100"
                     aria-label="Message actions"
                   >
                     <ChevronDown className="size-4" />
                   </button>
                   {openActionId === post.id ? (
                     <div className="absolute right-0 top-full z-20 mt-1 grid min-w-32 gap-1 rounded-xl border border-slate-200 bg-white p-1 text-xs shadow-lg">
-                      {mine ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onReply(post);
-                            setOpenActionId(null);
-                          }}
-                          className="rounded-lg px-3 py-2 text-left hover:bg-slate-50"
-                        >
-                          Reply
-                        </button>
-                      ) : null}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onReply(post);
+                          setOpenActionId(null);
+                        }}
+                        className="rounded-lg px-3 py-2 text-left hover:bg-slate-50"
+                      >
+                        Reply
+                      </button>
                       <div className="flex gap-1 px-2 py-1">
                         {(["👍", "❤️", "😂"] as const).map((emoji) => (
                           <button
