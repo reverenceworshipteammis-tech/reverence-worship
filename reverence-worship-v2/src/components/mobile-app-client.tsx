@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic";
 import Image from "next/image";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type PointerEvent as ReactPointerEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   BarChart3,
   Bell,
@@ -10,6 +10,8 @@ import {
   ChevronDown,
   ChevronRight,
   ClipboardList,
+  Copy,
+  CornerUpLeft,
   Download,
   FileText,
   Gauge,
@@ -123,6 +125,16 @@ type Post = {
   my_reaction?: string | null;
   edited?: boolean;
   attachment?: { name: string; image_type: string | null } | null;
+};
+
+type MessageGesture = {
+  postId: number;
+  pointerId: number;
+  startX: number;
+  startY: number;
+  horizontal: boolean;
+  longPress: boolean;
+  timer: number | null;
 };
 
 type Tab =
@@ -2659,8 +2671,158 @@ function CommunityView({
 }) {
   const newestId = posts[0]?.id;
   const [openActionId, setOpenActionId] = useState<number | null>(null);
+  const [actionMenuPosition, setActionMenuPosition] = useState<{
+    left: number;
+    top: number;
+    maxHeight: number;
+  } | null>(null);
   const [imageUrls, setImageUrls] = useState<Record<number, string>>({});
-  const swipeStartX = useRef<number | null>(null);
+  const [swipePreview, setSwipePreview] = useState<{
+    postId: number;
+    offset: number;
+  } | null>(null);
+  const [copyStatus, setCopyStatus] = useState<{
+    postId: number;
+    status: "copied" | "failed";
+  } | null>(null);
+  const messageGesture = useRef<MessageGesture | null>(null);
+  const swipedPostId = useRef<number | null>(null);
+
+  function openMessageActions(postId: number, rect: DOMRect) {
+    const width = 176;
+    const menuHeight = Math.min(240, window.innerHeight - 32);
+    const availableBelow = Math.max(0, window.innerHeight - rect.bottom - 144);
+    const availableAbove = Math.max(0, rect.top - 8);
+    const openAbove =
+      availableBelow < menuHeight && availableAbove > availableBelow;
+    const available = openAbove ? availableAbove : availableBelow;
+    const maxHeight = Math.max(120, Math.min(menuHeight, available));
+    const top = openAbove
+      ? Math.max(8, rect.top - maxHeight - 4)
+      : Math.min(window.innerHeight - maxHeight - 8, rect.bottom + 4);
+
+    setActionMenuPosition({
+      left: Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8)),
+      top,
+      maxHeight,
+    });
+    setOpenActionId(postId);
+  }
+
+  function startMessageGesture(
+    event: ReactPointerEvent<HTMLElement>,
+    postId: number,
+  ) {
+    if (
+      !event.isPrimary ||
+      event.pointerType === "mouse" ||
+      (event.target instanceof Element &&
+        event.target.closest("button, a, input, textarea, select, summary"))
+    ) {
+      return;
+    }
+
+    const rect = event.currentTarget.getBoundingClientRect();
+    const gesture: MessageGesture = {
+      postId,
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      horizontal: false,
+      longPress: false,
+      timer: null,
+    };
+    gesture.timer = window.setTimeout(() => {
+      if (messageGesture.current !== gesture || gesture.horizontal) return;
+      gesture.longPress = true;
+      openMessageActions(postId, rect);
+    }, 500);
+    messageGesture.current = gesture;
+  }
+
+  function moveMessageGesture(
+    event: ReactPointerEvent<HTMLElement>,
+    postId: number,
+  ) {
+    const gesture = messageGesture.current;
+    if (!gesture || gesture.pointerId !== event.pointerId) return;
+
+    const deltaX = event.clientX - gesture.startX;
+    const deltaY = Math.abs(event.clientY - gesture.startY);
+    if (!gesture.horizontal) {
+      if (Math.max(Math.abs(deltaX), deltaY) < 10) return;
+      if (deltaX >= 0 || -deltaX <= deltaY * 1.4) {
+        if (gesture.timer !== null) window.clearTimeout(gesture.timer);
+        messageGesture.current = null;
+        return;
+      }
+
+      gesture.horizontal = true;
+      if (gesture.timer !== null) window.clearTimeout(gesture.timer);
+      setOpenActionId(null);
+      event.currentTarget.setPointerCapture(event.pointerId);
+    }
+
+    setSwipePreview({
+      postId,
+      offset: Math.max(-72, Math.min(0, deltaX)),
+    });
+  }
+
+  function finishMessageGesture(
+    event: ReactPointerEvent<HTMLElement>,
+    post?: Post,
+  ) {
+    const gesture = messageGesture.current;
+    if (!gesture || gesture.pointerId !== event.pointerId) return;
+    messageGesture.current = null;
+    if (gesture.timer !== null) window.clearTimeout(gesture.timer);
+    setSwipePreview(null);
+
+    const deltaX = event.clientX - gesture.startX;
+    const deltaY = Math.abs(event.clientY - gesture.startY);
+    if (
+      !post ||
+      gesture.longPress ||
+      !gesture.horizontal ||
+      deltaX > -70 ||
+      -deltaX <= deltaY * 1.4
+    ) {
+      return;
+    }
+
+    swipedPostId.current = post.id;
+    window.setTimeout(() => {
+      if (swipedPostId.current === post.id) swipedPostId.current = null;
+    }, 0);
+    setOpenActionId(null);
+    onReply(post);
+  }
+
+  async function copyPost(post: Post) {
+    try {
+      await navigator.clipboard.writeText(post.body);
+      setCopyStatus({ postId: post.id, status: "copied" });
+    } catch (error) {
+      console.error("Mobile community message copy failed.", error);
+      setCopyStatus({ postId: post.id, status: "failed" });
+    }
+  }
+
+  useEffect(() => {
+    if (!copyStatus) return;
+    const timeout = window.setTimeout(() => setCopyStatus(null), 1800);
+    return () => window.clearTimeout(timeout);
+  }, [copyStatus]);
+
+  useEffect(
+    () => () => {
+      const timer = messageGesture.current?.timer;
+      if (timer !== null && timer !== undefined) window.clearTimeout(timer);
+    },
+    [],
+  );
+
   useEffect(() => {
     window.scrollTo({
       top: newestId ? document.body.scrollHeight : 0,
@@ -2724,17 +2886,33 @@ function CommunityView({
           return (
             <article
               key={post.id}
-              className={`group flex gap-2 ${mine ? "flex-row-reverse" : ""}`}
-              onTouchStart={(event) => {
-                swipeStartX.current = event.touches[0]?.clientX ?? null;
+              className={`group relative flex gap-2 touch-pan-y touch-pinch-zoom ${mine ? "flex-row-reverse" : ""}`}
+              onPointerDown={(event) => startMessageGesture(event, post.id)}
+              onPointerMove={(event) => moveMessageGesture(event, post.id)}
+              onPointerUp={(event) => finishMessageGesture(event, post)}
+              onPointerCancel={(event) => finishMessageGesture(event)}
+              onLostPointerCapture={(event) => {
+                if (event.target === event.currentTarget)
+                  finishMessageGesture(event);
               }}
-              onTouchEnd={(event) => {
-                const start = swipeStartX.current;
-                swipeStartX.current = null;
-                const end = event.changedTouches[0]?.clientX;
-                if (start === null || end === undefined) return;
-                const delta = end - start;
-                if (Math.abs(delta) >= 70) onReply(post);
+              onContextMenu={(event) => {
+                event.preventDefault();
+                const gesture = messageGesture.current;
+                if (gesture?.postId === post.id) {
+                  gesture.longPress = true;
+                  if (gesture.timer !== null) window.clearTimeout(gesture.timer);
+                }
+                openMessageActions(
+                  post.id,
+                  event.currentTarget.getBoundingClientRect(),
+                );
+              }}
+              onClickCapture={(event) => {
+                if (swipedPostId.current === post.id) {
+                  swipedPostId.current = null;
+                  event.preventDefault();
+                  event.stopPropagation();
+                }
               }}
               onMouseLeave={() =>
                 setOpenActionId((current) =>
@@ -2753,8 +2931,18 @@ function CommunityView({
               </span>
               <div
                 className={`relative max-w-[78%] ${mine ? "items-end" : "items-start"}`}
+                style={{
+                  translate:
+                    swipePreview?.postId === post.id
+                      ? `${swipePreview.offset}px 0`
+                      : undefined,
+                  transition:
+                    swipePreview?.postId === post.id
+                      ? "none"
+                      : "translate 160ms ease-out",
+                }}
               >
-                <p
+                <div
                   className={`mb-1 text-[10px] font-semibold ${mine ? "text-right text-blue-700" : "text-slate-600"}`}
                 >
                   <div
@@ -2819,7 +3007,7 @@ function CommunityView({
                     </div>
                   ) : null}
                   {mine ? "You" : post.author}
-                </p>
+                </div>
                 <div
                   className={`rounded-2xl px-3 py-2.5 text-[12px] leading-5 shadow-sm ${
                     mine
@@ -2861,18 +3049,28 @@ function CommunityView({
                 >
                   <button
                     type="button"
-                    onClick={() =>
-                      setOpenActionId((current) =>
-                        current === post.id ? null : post.id,
-                      )
-                    }
+                    onClick={(event) => {
+                      if (openActionId === post.id) {
+                        setOpenActionId(null);
+                        return;
+                      }
+                      openMessageActions(
+                        post.id,
+                        event.currentTarget.getBoundingClientRect(),
+                      );
+                    }}
                     className="grid size-7 place-items-center rounded-md border-0 bg-transparent text-slate-500 shadow-none hover:bg-slate-100"
                     aria-label="Message actions"
                   >
                     <ChevronDown className="size-4" />
                   </button>
                   {openActionId === post.id ? (
-                    <div className="absolute right-0 top-full z-20 mt-1 grid min-w-32 gap-1 rounded-xl border border-slate-200 bg-white p-1 text-xs shadow-lg">
+                      <div
+                        className="fixed z-50 grid w-44 gap-1 overflow-y-auto rounded-xl border border-slate-200 bg-white p-1 text-xs shadow-lg"
+                        style={actionMenuPosition ?? undefined}
+                        role="group"
+                        aria-label="Message actions"
+                      >
                       <button
                         type="button"
                         onClick={() => {
@@ -2902,6 +3100,20 @@ function CommunityView({
                           </button>
                         ))}
                       </div>
+                      {post.body ? (
+                        <button
+                          type="button"
+                          onClick={() => void copyPost(post)}
+                          className="rounded-lg px-3 py-2 text-left hover:bg-slate-50"
+                        >
+                          <Copy className="mr-2 inline size-3.5" />
+                          {copyStatus?.postId === post.id
+                            ? copyStatus.status === "copied"
+                              ? "Copied"
+                              : "Copy failed"
+                            : "Copy"}
+                        </button>
+                      ) : null}
                       {mine ? (
                         <button
                           type="button"
@@ -2995,6 +3207,18 @@ function CommunityView({
                   ))}
                 </div>
               </div>
+              {swipePreview?.postId === post.id &&
+              swipePreview.offset < -10 ? (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-blue-600"
+                  style={{
+                    opacity: Math.min(1, Math.abs(swipePreview.offset) / 48),
+                  }}
+                >
+                  <CornerUpLeft className="size-5" />
+                </span>
+              ) : null}
             </article>
           );
         })}
