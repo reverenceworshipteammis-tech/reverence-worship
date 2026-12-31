@@ -7,6 +7,7 @@ import {
   BarChart3,
   Bell,
   BookOpen,
+  ChevronDown,
   ChevronRight,
   ClipboardList,
   Download,
@@ -19,7 +20,6 @@ import {
   Megaphone,
   Menu,
   MessageCircle,
-  MoreVertical,
   Music,
   Paperclip,
   LayoutGrid,
@@ -2735,7 +2735,12 @@ function CommunityView({
           return (
             <article
               key={post.id}
-              className={`flex gap-2 ${mine ? "flex-row-reverse" : ""}`}
+              className={`group flex gap-2 ${mine ? "flex-row-reverse" : ""}`}
+              onMouseLeave={() =>
+                setOpenActionId((current) =>
+                  current === post.id ? null : current,
+                )
+              }
             >
               <span
                 className={`grid size-8 shrink-0 place-items-center rounded-full text-[10px] font-bold ${
@@ -2851,7 +2856,9 @@ function CommunityView({
                     {post.reactions} reaction{post.reactions === 1 ? "" : "s"}
                   </span>
                 ) : null}
-                <div className="absolute right-1 top-5 z-10">
+                <div
+                  className={`absolute right-1 top-5 z-10 transition-opacity ${openActionId === post.id ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100"}`}
+                >
                   <button
                     type="button"
                     onClick={() =>
@@ -2859,10 +2866,10 @@ function CommunityView({
                         current === post.id ? null : post.id,
                       )
                     }
-                    className="rounded-full p-1 text-slate-500 hover:bg-slate-100"
+                    className="grid size-7 place-items-center rounded-md border border-slate-200 bg-white text-slate-600 shadow-sm hover:bg-slate-50"
                     aria-label="Message actions"
                   >
-                    <MoreVertical className="size-4" />
+                    <ChevronDown className="size-4" />
                   </button>
                   {openActionId === post.id ? (
                     <div className="absolute right-0 top-full z-20 mt-1 grid min-w-32 gap-1 rounded-xl border border-slate-200 bg-white p-1 text-xs shadow-lg">

@@ -16,6 +16,7 @@ import {
   FileText,
   Gavel,
   HandCoins,
+  Link2,
   ListMusic,
   LoaderCircle,
   Mail,
@@ -81,6 +82,9 @@ export type AdminFinanceData = {
     date: string;
     method: string;
     year: number;
+    term?: number | null;
+    notes?: string | null;
+    recorded_by?: string | null;
   }>;
   events: Array<{
     id: number;
@@ -110,6 +114,7 @@ export type AdminFinanceData = {
     date: string | null;
     status: string;
     year: number;
+    approver?: string | null;
   }>;
 };
 
@@ -1921,7 +1926,7 @@ function AdminFinanceView({
     "settings",
     "contributions",
     "payments",
-    "events",
+    "partners",
     "expenses",
   ] as const;
   const [section, setSection] = useState<(typeof tabs)[number]>("overview");
@@ -1931,7 +1936,7 @@ function AdminFinanceView({
     settings: "Settings",
     contributions: "Contrib.",
     payments: "Payments",
-    events: "Events",
+    partners: "Partners",
     expenses: "Expenses",
   };
   const [termYear, setTermYear] = useState("2027");
@@ -2132,9 +2137,9 @@ function AdminFinanceView({
         </FinanceList> */}
         </>
       ) : null}
-      {section === "events" && adminFinance ? (
+      {false && section === "partners" && adminFinance ? (
         <FinanceList title="Active Contribution Events">
-          {adminFinance.events.map((item) => (
+          {adminFinance?.events.map((item) => (
             <article
               key={item.id}
               className="rounded-xl border border-slate-100 p-3"
@@ -2153,6 +2158,12 @@ function AdminFinanceView({
           ))}
         </FinanceList>
       ) : null}
+      {section === "partners" && adminFinance ? (
+        <MobilePartnersManagement contributions={adminFinance.contributions} />
+      ) : null}
+      {section === "expenses" && adminFinance ? (
+        <MobileExpensesManagement expenses={expenses} />
+      ) : null}
       {section === "expenses" && adminFinance ? (
         <FinanceList title="Expenses">
           {expenses.map((item) => (
@@ -2170,12 +2181,262 @@ function AdminFinanceView({
   );
 }
 
+function MobilePartnersManagement({
+  contributions,
+}: {
+  contributions: AdminFinanceData["contributions"];
+}) {
+  const [search, setSearch] = useState("");
+  const partners = Array.from(
+    new Map(contributions.map((item) => [item.member, item])).values(),
+  ).filter((item) => item.member.toLowerCase().includes(search.toLowerCase()));
+  const commitments = partners.reduce(
+    (sum, item) => sum + item.annual_amount,
+    0,
+  );
+  const received = partners.reduce(
+    (sum, item) => sum + (item.paid_amount ?? 0),
+    0,
+  );
+  return (
+    <section className="space-y-3">
+      <div className="flex items-center justify-between">
+        <h2 className="text-lg font-bold">Partners</h2>
+        <button
+          type="button"
+          className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-bold text-white"
+        >
+          ＋ Add Partner
+        </button>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <label className="text-[10px] text-slate-500">
+          From
+          <input
+            type="date"
+            className="mt-1 w-full rounded-lg border border-slate-200 p-2 text-xs"
+          />
+        </label>
+        <label className="text-[10px] text-slate-500">
+          To
+          <input
+            type="date"
+            className="mt-1 w-full rounded-lg border border-slate-200 p-2 text-xs"
+          />
+        </label>
+      </div>
+      <button
+        type="button"
+        className="w-full rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white"
+      >
+        ▣ Export Excel
+      </button>
+      <div className="grid grid-cols-2 gap-2">
+        <FinanceMetric
+          label="Total Partners"
+          value={String(partners.length)}
+          tone="blue"
+        />
+        <FinanceMetric
+          label="Total Commitments"
+          value={moneyShort(commitments)}
+          tone="rose"
+        />
+        <FinanceMetric
+          label="Total Received"
+          value={moneyShort(received)}
+          tone="emerald"
+        />
+        <FinanceMetric
+          label="Total Pending Commitments"
+          value={moneyShort(Math.max(0, commitments - received))}
+          tone="amber"
+        />
+      </div>
+      <input
+        value={search}
+        onChange={(event) => setSearch(event.target.value)}
+        placeholder="Search by partner name or phone..."
+        className="w-full rounded-lg border border-slate-200 p-2.5 text-sm"
+      />
+      <p className="text-xs text-slate-500">{partners.length} partners found</p>
+      <div className="space-y-2">
+        {partners.map((item) => (
+          <article
+            key={item.id}
+            className="grid grid-cols-3 gap-2 rounded-lg border border-slate-200 bg-white p-3 text-xs"
+          >
+            <div>
+              <p className="font-semibold">{item.member}</p>
+              <p className="text-slate-500">{item.family || "—"}</p>
+            </div>
+            <div>
+              <p className="text-slate-500">Commitment</p>
+              <p className="font-semibold">
+                RWF {item.annual_amount.toLocaleString()}
+              </p>
+            </div>
+            <div>
+              <p className="text-slate-500">Received</p>
+              <p className="font-semibold text-emerald-600">
+                RWF {(item.paid_amount ?? 0).toLocaleString()}
+              </p>
+            </div>
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function MobileExpensesManagement({
+  expenses,
+}: {
+  expenses: AdminFinanceData["expenses"];
+}) {
+  const [status, setStatus] = useState("all");
+  const [approver, setApprover] = useState("all");
+  const approvers = Array.from(
+    new Set(
+      expenses
+        .map((item) => item.approver)
+        .filter((name): name is string => Boolean(name)),
+    ),
+  );
+  const filtered = expenses.filter(
+    (item) =>
+      (status === "all" || item.status === status) &&
+      (approver === "all" || item.approver === approver),
+  );
+  const total = filtered.reduce((sum, item) => sum + item.amount, 0);
+  const approved = filtered
+    .filter((item) => item.status === "approved")
+    .reduce((sum, item) => sum + item.amount, 0);
+  const pending = filtered
+    .filter((item) => item.status === "pending")
+    .reduce((sum, item) => sum + item.amount, 0);
+  return (
+    <section className="space-y-3">
+      <div className="grid grid-cols-2 gap-2">
+        <label className="text-[10px] text-slate-500">
+          From
+          <input
+            type="date"
+            className="mt-1 w-full rounded-lg border border-slate-200 p-2 text-xs"
+          />
+        </label>
+        <label className="text-[10px] text-slate-500">
+          To
+          <input
+            type="date"
+            className="mt-1 w-full rounded-lg border border-slate-200 p-2 text-xs"
+          />
+        </label>
+      </div>
+      <div className="flex items-center justify-between">
+        <h2 className="text-lg font-bold">Expenses</h2>
+        <button
+          type="button"
+          className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-bold text-white"
+        >
+          ＋ New Expense
+        </button>
+      </div>
+      <div className="grid grid-cols-3 gap-2">
+        <FinanceMetric label="Total" value={moneyShort(total)} tone="blue" />
+        <FinanceMetric
+          label="Pending"
+          value={moneyShort(pending)}
+          tone="amber"
+        />
+        <FinanceMetric
+          label="Approved"
+          value={moneyShort(approved)}
+          tone="emerald"
+        />
+      </div>
+      <div className="rounded-xl border border-slate-200 bg-white p-3">
+        <label className="text-xs text-slate-600">
+          Status
+          <select
+            value={status}
+            onChange={(event) => setStatus(event.target.value)}
+            className="mt-1 w-full rounded-lg border border-slate-200 p-2.5 text-sm"
+          >
+            <option value="all">All Status</option>
+            <option value="pending">Pending</option>
+            <option value="approved">Approved</option>
+          </select>
+        </label>
+        <label className="mt-3 block text-xs text-slate-600">
+          Approver
+          <select
+            value={approver}
+            onChange={(event) => setApprover(event.target.value)}
+            className="mt-1 w-full rounded-lg border border-slate-200 p-2.5 text-sm"
+          >
+            <option value="all">All Approvers</option>
+            {approvers.map((name) => (
+              <option key={name}>{name}</option>
+            ))}
+          </select>
+        </label>
+        <button
+          type="button"
+          onClick={() => {
+            setStatus("all");
+            setApprover("all");
+          }}
+          className="mt-2 text-xs text-slate-500"
+        >
+          Reset
+        </button>
+      </div>
+      <div className="space-y-2">
+        {filtered.map((item, index) => (
+          <article
+            key={item.id}
+            className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm"
+          >
+            <div className="flex justify-between text-[10px] text-slate-500">
+              <span>
+                #{index + 1} · {item.date || "—"}
+              </span>
+              <span
+                className={`rounded-full px-2 py-1 ${item.status === "approved" ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}
+              >
+                {item.status}
+              </span>
+            </div>
+            <p className="mt-2 text-sm font-semibold">
+              {item.description || item.category || "Expense"}
+            </p>
+            <p className="mt-1 text-base font-bold text-blue-700">
+              RWF {item.amount.toLocaleString()}
+            </p>
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function moneyShort(value: number) {
+  return `RWF ${value.toLocaleString()}`;
+}
+
 function MobilePaymentsManagement({
   payments,
 }: {
   payments: AdminFinanceData["payments"];
 }) {
   const [search, setSearch] = useState("");
+  const [details, setDetails] = useState<
+    AdminFinanceData["payments"][number] | null
+  >(null);
+  const [editingPayment, setEditingPayment] = useState<
+    AdminFinanceData["payments"][number] | null
+  >(null);
   const filtered = payments.filter((payment) =>
     payment.member.toLowerCase().includes(search.toLowerCase()),
   );
@@ -2204,7 +2465,7 @@ function MobilePaymentsManagement({
         placeholder="Search by member name..."
         className="w-full rounded-lg border border-slate-200 p-2.5 text-xs"
       />
-      <button className="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white">
+      <button className="hidden rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white">
         ▣ Export Excel
       </button>
       <div className="grid grid-cols-2 gap-2">
@@ -2241,14 +2502,170 @@ function MobilePaymentsManagement({
               <span className="text-xs font-bold text-emerald-600">
                 RWF {payment.amount.toLocaleString()}
               </span>
-              <span className="flex gap-3 text-blue-600">
+              <span className="flex gap-3 text-[0px] text-blue-600">
+                <button
+                  type="button"
+                  onClick={() => setDetails(payment)}
+                  aria-label="Payment details"
+                >
+                  <Receipt className="size-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingPayment(payment)}
+                  aria-label="Edit payment"
+                >
+                  <Pencil className="size-4" />
+                </button>
                 ⌕　✎　
-                <Trash2 className="size-4 text-red-500" />
+                <button type="button" aria-label="Delete payment">
+                  <Trash2 className="size-4 text-red-500" />
+                </button>
               </span>
             </div>
           </article>
         ))}
       </div>
+      {details ? (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/40 sm:items-center">
+          <div className="w-full max-w-md rounded-t-2xl bg-white p-4 shadow-xl sm:rounded-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h2 className="text-base font-bold">Payment Details</h2>
+              <button
+                type="button"
+                onClick={() => setDetails(null)}
+                aria-label="Close"
+              >
+                <X className="size-5 text-slate-400" />
+              </button>
+            </div>
+            <div className="mt-3 rounded-lg bg-emerald-50 p-3 text-emerald-700">
+              <p className="text-[10px]">Payment Amount</p>
+              <p className="text-lg font-extrabold">
+                RWF {details.amount.toLocaleString()}
+              </p>
+            </div>
+            <dl className="mt-4 grid grid-cols-2 gap-3 text-xs">
+              <div className="col-span-2">
+                <dt className="text-slate-500">Member</dt>
+                <dd className="font-semibold">{details.member}</dd>
+              </div>
+              <div>
+                <dt className="text-slate-500">Term</dt>
+                <dd>{details.term ? `Term ${details.term}` : "—"}</dd>
+              </div>
+              <div>
+                <dt className="text-slate-500">Year</dt>
+                <dd>{details.year}</dd>
+              </div>
+              <div>
+                <dt className="text-slate-500">Payment Date</dt>
+                <dd>{details.date}</dd>
+              </div>
+              <div>
+                <dt className="text-slate-500">Payment Method</dt>
+                <dd>{details.method}</dd>
+              </div>
+            </dl>
+            <div className="mt-4 rounded-lg bg-slate-50 p-3 text-xs">
+              <p className="text-slate-500">Notes</p>
+              <p>{details.notes || "No notes"}</p>
+            </div>
+            <div className="mt-4 text-xs">
+              <p className="text-slate-500">Recorded By</p>
+              <p className="font-medium">{details.recorded_by || "—"}</p>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {editingPayment ? (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/40 sm:items-center">
+          <div className="max-h-[95vh] w-full max-w-md overflow-y-auto rounded-t-2xl bg-white p-4 shadow-xl sm:rounded-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h2 className="text-base font-bold">Edit Payment</h2>
+              <button
+                type="button"
+                onClick={() => setEditingPayment(null)}
+                aria-label="Close"
+              >
+                <X className="size-5 text-slate-400" />
+              </button>
+            </div>
+            <div className="mt-3 rounded-lg bg-slate-50 p-3 text-xs">
+              <p className="text-slate-500">Member</p>
+              <p className="font-semibold">{editingPayment.member}</p>
+              <p className="text-slate-500">Year {editingPayment.year}</p>
+            </div>
+            <label className="mt-4 block text-xs text-slate-600">
+              Term
+              <select
+                defaultValue={editingPayment.term ?? 1}
+                className="mt-1 w-full rounded-lg border border-slate-200 p-2.5 text-sm"
+              >
+                <option value={1}>Term 1</option>
+                <option value={2}>Term 2</option>
+                <option value={3}>Term 3</option>
+              </select>
+            </label>
+            <label className="mt-3 block text-xs text-slate-600">
+              Amount
+              <input
+                defaultValue={editingPayment.amount}
+                type="number"
+                className="mt-1 w-full rounded-lg border border-slate-200 p-2.5 text-sm"
+              />
+            </label>
+            <label className="mt-3 block text-xs text-slate-600">
+              Payment Method
+              <select
+                defaultValue={editingPayment.method}
+                className="mt-1 w-full rounded-lg border border-slate-200 p-2.5 text-sm"
+              >
+                <option>Cash</option>
+                <option>Mobile Money</option>
+                <option>Bank Transfer</option>
+                <option>Card</option>
+              </select>
+            </label>
+            <label className="mt-3 block text-xs text-slate-600">
+              Payment Date
+              <input
+                defaultValue={editingPayment.date}
+                type="date"
+                className="mt-1 w-full rounded-lg border border-slate-200 p-2.5 text-sm"
+              />
+            </label>
+            <label className="mt-3 block text-xs text-slate-600">
+              Reference number
+              <input className="mt-1 w-full rounded-lg border border-slate-200 p-2.5 text-sm" />
+            </label>
+            <label className="mt-3 block text-xs text-slate-600">
+              Notes
+              <textarea
+                defaultValue={editingPayment.notes ?? ""}
+                rows={3}
+                className="mt-1 w-full rounded-lg border border-slate-200 p-2.5 text-sm"
+              />
+            </label>
+            <div className="mt-4 flex gap-2 border-t border-slate-100 pt-3">
+              <button
+                type="button"
+                onClick={() => setEditingPayment(null)}
+                className="flex-1 rounded-lg border border-slate-200 px-3 py-2.5 text-sm"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditingPayment(null)}
+                className="flex-1 rounded-lg bg-blue-600 px-3 py-2.5 text-sm font-bold text-white"
+              >
+                Save Payment
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </section>
   );
 }
@@ -2256,6 +2673,13 @@ function MobilePaymentsManagement({
 function MobileContributionManagement({ data }: { data: AdminFinanceData }) {
   const [search, setSearch] = useState("");
   const [familyFilter, setFamilyFilter] = useState("all");
+  const [memberSearch, setMemberSearch] = useState("");
+  const defaultFinanceYear =
+    new Date().getMonth() >= 10
+      ? new Date().getFullYear()
+      : new Date().getFullYear() - 1;
+  const [dateFrom, setDateFrom] = useState(`${defaultFinanceYear}-11-01`);
+  const [dateTo, setDateTo] = useState(`${defaultFinanceYear + 1}-10-31`);
   const [editing, setEditing] = useState<
     AdminFinanceData["contributions"][number] | null
   >(null);
@@ -2293,39 +2717,38 @@ function MobileContributionManagement({ data }: { data: AdminFinanceData }) {
           .filter((family): family is string => Boolean(family)),
       ),
     );
+  const memberOptions = data.contributions.filter((item) =>
+    item.member.toLowerCase().includes(memberSearch.toLowerCase()),
+  );
 
   return (
     <>
-      <section className="space-y-3">
-        <div className="flex gap-1 rounded-xl bg-slate-100 p-1 text-[11px] font-semibold">
-          <button className="flex-1 rounded-lg bg-white px-2 py-2 text-blue-700 shadow-sm">
-            Annual Contributions
-          </button>
-          <button className="flex-1 rounded-lg px-2 py-2 text-slate-600">
-            Other Contributions
-          </button>
+      <section className="space-y-2">
+        <div className="hidden flex gap-1 rounded-xl bg-slate-100 p-1 text-[11px] font-semibold">
+          <button className="flex-1 rounded-lg bg-white px-2 py-2 text-blue-700 shadow-sm"></button>
+          <button className="flex-1 rounded-lg px-2 py-2 text-slate-600"></button>
         </div>
-        <button className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700">
+        <button className="hidden rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700">
           ⊕ Opening Balance
         </button>
-        <h2 className="text-sm font-bold text-slate-900">
+        <h2 className="text-[13px] font-bold text-slate-900">
           Member Contributions
         </h2>
 
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-2 gap-1">
           <FinanceMetric
             label="Expected Amount"
-            value={`${totalExpected.toLocaleString()} RWF`}
+            value={`RWF ${totalExpected.toLocaleString()}`}
             tone="blue"
           />
           <FinanceMetric
             label="Total Received"
-            value={`${totalReceived.toLocaleString()} RWF`}
+            value={`RWF ${totalReceived.toLocaleString()}`}
             tone="emerald"
           />
           <FinanceMetric
             label="Pending Amount"
-            value={`${Math.max(0, totalExpected - totalReceived).toLocaleString()} RWF`}
+            value={`RWF ${Math.max(0, totalExpected - totalReceived).toLocaleString()}`}
             tone="amber"
           />
           <FinanceMetric
@@ -2335,11 +2758,13 @@ function MobileContributionManagement({ data }: { data: AdminFinanceData }) {
           />
         </div>
 
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-2 gap-1">
           <label className="text-[10px] text-slate-500">
             From date
             <input
               type="date"
+              value={dateFrom}
+              onChange={(event) => setDateFrom(event.target.value)}
               className="mt-1 w-full rounded-lg border border-slate-200 bg-white p-2 text-xs"
             />
           </label>
@@ -2347,29 +2772,49 @@ function MobileContributionManagement({ data }: { data: AdminFinanceData }) {
             To date
             <input
               type="date"
+              value={dateTo}
+              onChange={(event) => setDateTo(event.target.value)}
               className="mt-1 w-full rounded-lg border border-slate-200 bg-white p-2 text-xs"
             />
           </label>
         </div>
 
-        <div className="flex gap-2">
+        <div className="flex justify-end gap-2">
           <button
-            className="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white"
+            className="hidden flex h-9 w-9 items-center justify-center rounded-full bg-emerald-600 text-[0px] text-white shadow-sm"
             aria-label="Export contributions"
           >
-            ▧
+            <Receipt size={16} />▧
           </button>
           <button
-            className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-bold text-white"
+            className="hidden flex h-9 w-9 items-center justify-center rounded-full bg-blue-600 text-[0px] text-white shadow-sm"
             aria-label="Record payment"
           >
-            ♧
+            <Link2 size={16} />♧
           </button>
           <button
-            className="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white"
+            type="button"
+            className="flex h-9 w-9 items-center justify-center rounded-full bg-emerald-600 text-[0px] text-white shadow-sm"
             aria-label="Add contribution"
+            onClick={() => {
+              setMemberSearch("");
+              setEditing({
+                id: 0,
+                user_id: 0,
+                member: "",
+                family: undefined,
+                annual_amount: 0,
+                paid_amount: 0,
+                term_amounts: {},
+                status: "active",
+                year: new Date().getFullYear() + 1,
+              });
+              setDraftAmount("0");
+              setDraftYear(String(new Date().getFullYear() + 1));
+              setDraftNotes("");
+            }}
           >
-            ⊕
+            <Plus size={17} />⊕
           </button>
         </div>
 
@@ -2513,7 +2958,9 @@ function MobileContributionManagement({ data }: { data: AdminFinanceData }) {
               </button>
             </div>
             <div className="space-y-3 p-4">
-              <label className="block text-xs font-medium text-slate-600">
+              <label
+                className={`${editing.id === 0 ? "hidden" : "block"} text-xs font-medium text-slate-600`}
+              >
                 Select Member
                 <div className="mt-1 flex items-center rounded-lg border border-slate-200 px-3 py-2 text-sm">
                   <span className="mr-2 text-slate-400">⌕</span>
@@ -2527,7 +2974,9 @@ function MobileContributionManagement({ data }: { data: AdminFinanceData }) {
                   </button>
                 </div>
               </label>
-              <div className="rounded-lg bg-blue-50 px-2 py-2 text-xs text-slate-700">
+              <div
+                className={`${editing.id === 0 ? "hidden" : "block"} rounded-lg bg-blue-50 px-2 py-2 text-xs text-slate-700`}
+              >
                 {editing.member}
                 <button
                   type="button"
@@ -2537,6 +2986,34 @@ function MobileContributionManagement({ data }: { data: AdminFinanceData }) {
                   Remove
                 </button>
               </div>
+              {!editing.member ? (
+                <div className="space-y-2">
+                  <label className="block text-xs font-medium text-slate-600">
+                    Select Member
+                    <input
+                      value={memberSearch}
+                      onChange={(event) => setMemberSearch(event.target.value)}
+                      placeholder="Search member by name..."
+                      className="mt-1 w-full rounded-lg border border-slate-200 p-2.5 text-sm"
+                    />
+                  </label>
+                  <div className="max-h-32 overflow-y-auto rounded-lg border border-slate-200">
+                    {memberOptions.slice(0, 8).map((member) => (
+                      <button
+                        key={member.id}
+                        type="button"
+                        className="block w-full border-b border-slate-100 px-3 py-2 text-left text-xs last:border-0 hover:bg-blue-50"
+                        onClick={() => {
+                          setEditing({ ...editing, ...member });
+                          setMemberSearch(member.member);
+                        }}
+                      >
+                        {member.member}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
               <label className="block text-xs font-medium text-slate-600">
                 Annual Amount (RWF)
                 <input
@@ -2807,17 +3284,17 @@ function FinanceMetric({
   tone: "blue" | "emerald" | "rose" | "amber";
 }) {
   const colors = {
-    blue: "bg-blue-50 text-blue-700",
-    emerald: "bg-emerald-50 text-emerald-700",
-    rose: "bg-rose-50 text-rose-700",
-    amber: "bg-amber-50 text-amber-700",
+    blue: "border border-slate-200 bg-white text-blue-700",
+    emerald: "border border-slate-200 bg-white text-emerald-700",
+    rose: "border border-slate-200 bg-white text-slate-800",
+    amber: "border border-slate-200 bg-white text-slate-800",
   };
   return (
-    <div className={`rounded-2xl p-3 ${colors[tone]}`}>
-      <p className="text-[10px] font-semibold uppercase tracking-wide opacity-80">
+    <div className={`rounded-lg p-2 ${colors[tone]}`}>
+      <p className="text-[8px] font-semibold uppercase tracking-wide text-slate-500">
         {label}
       </p>
-      <p className="mt-1 text-sm font-extrabold tabular-nums">{value}</p>
+      <p className="mt-0.5 text-xs font-bold tabular-nums">{value}</p>
     </div>
   );
 }

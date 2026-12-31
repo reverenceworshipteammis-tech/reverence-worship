@@ -5,6 +5,8 @@ import {
 } from "@/lib/database-retry";
 import { mobileAdminPermission } from "@/lib/mobile-admin";
 import { prisma } from "@/lib/prisma";
+import { getCurrentPeriod } from "@/lib/current-period";
+import { excludeSuperAdminUserWhere } from "@/lib/system-account-rules";
 
 export async function GET(request: Request) {
   const user = await mobileAdminPermission(request, "finance", "view");
@@ -14,11 +16,12 @@ export async function GET(request: Request) {
       { status: 403 },
     );
   try {
-    const [payments, events, contributions, expenses, families] =
+    const currentPeriod = await getCurrentPeriod();
+    const [payments, events, contributions, expenses, families, activeUsers] =
       await withDatabaseRetry(() =>
         Promise.all([
           prisma.payment.findMany({
-            where: { status: "completed" },
+            where: { status: "completed", year: currentPeriod.year },
             orderBy: { paymentDate: "desc" },
             take: 500,
             select: {
@@ -28,6 +31,8 @@ export async function GET(request: Request) {
               paymentDate: true,
               paymentMethod: true,
               term: true,
+              notes: true,
+              creator: { select: { name: true } },
               year: true,
               user: {
                 select: {
@@ -54,8 +59,8 @@ export async function GET(request: Request) {
             },
           }),
           prisma.contribution.findMany({
-            orderBy: { createdAt: "desc" },
-            take: 100,
+            where: { year: currentPeriod.year },
+            orderBy: [{ user: { name: "asc" } }, { createdAt: "desc" }],
             select: {
               id: true,
               userId: true,
@@ -83,6 +88,7 @@ export async function GET(request: Request) {
               date: true,
               status: true,
               year: true,
+              approver: { select: { name: true } },
             },
           }),
           prisma.family.findMany({
@@ -92,6 +98,17 @@ export async function GET(request: Request) {
               members: {
                 where: { status: "active" },
                 select: { userId: true },
+              },
+            },
+          }),
+          prisma.user.findMany({
+            where: { status: "active", ...excludeSuperAdminUserWhere() },
+            orderBy: { name: "asc" },
+            select: {
+              id: true,
+              name: true,
+              familyMembership: {
+                select: { family: { select: { name: true } } },
               },
             },
           }),
@@ -115,6 +132,9 @@ export async function GET(request: Request) {
     for (const family of families)
       for (const member of family.members)
         familyByUser.set(member.userId, family.name);
+    const contributionByUser = new Map(
+      contributions.map((item) => [item.userId, item]),
+    );
     return NextResponse.json(
       {
         families: families.map((family) => family.name),
@@ -126,6 +146,9 @@ export async function GET(request: Request) {
           date: item.paymentDate.toISOString().slice(0, 10),
           method: item.paymentMethod,
           year: item.year,
+          term: item.term,
+          notes: item.notes,
+          recorded_by: item.creator?.name ?? null,
         })),
         events: events.map((item) => ({
           id: item.id,
@@ -136,24 +159,28 @@ export async function GET(request: Request) {
           start_date: item.startDate.toISOString().slice(0, 10),
           end_date: item.endDate?.toISOString().slice(0, 10) ?? null,
         })),
-        contributions: contributions.map((item) => {
-          const paid = paymentTotals.get(`${item.userId}:${item.year}`) ?? {
+        contributions: activeUsers.map((user) => {
+          const item = contributionByUser.get(user.id);
+          const annualAmount = Number(item?.annualAmount ?? 0);
+          const paid = paymentTotals.get(
+            `${user.id}:${currentPeriod.year}`,
+          ) ?? {
             total: 0,
             terms: {},
           };
           return {
-            id: item.id,
-            user_id: item.userId,
-            member: item.user?.name ?? "Unassigned",
+            id: item?.id ?? -user.id,
+            user_id: user.id,
+            member: user.name,
             family:
-              familyByUser.get(item.userId) ??
-              item.user?.familyMembership?.family?.name ??
+              familyByUser.get(user.id) ??
+              user.familyMembership?.family?.name ??
               null,
-            annual_amount: Number(item.annualAmount ?? 0),
+            annual_amount: annualAmount,
             paid_amount: paid.total,
             term_amounts: paid.terms,
-            status: item.status ?? "active",
-            year: item.year,
+            status: item?.status ?? "active",
+            year: currentPeriod.year,
           };
         }),
         expenses: expenses.map((item) => ({
@@ -164,6 +191,7 @@ export async function GET(request: Request) {
           date: item.date?.toISOString().slice(0, 10) ?? null,
           status: item.status ?? "pending",
           year: item.year,
+          approver: item.approver?.name ?? null,
         })),
       },
       { headers: { "Cache-Control": "no-store" } },
