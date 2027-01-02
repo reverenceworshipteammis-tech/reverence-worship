@@ -1,5 +1,6 @@
 "use server";
 
+import { communicationWarning, disciplineRoster } from "@/lib/discipline-attendance";
 import { revalidatePath } from "next/cache";
 import { getUserPermissionSet, permissionSetHas, requirePermission } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
@@ -931,11 +932,10 @@ async function writeDisciplineSession(formData: FormData, complete: boolean) {
     return { ok: false, message: "Select a completed attendance session for this date." };
   }
 
-  const presentAttendance = await prisma.attendanceRecord.findMany({
+  const attendanceRowsForDiscipline = await prisma.attendanceRecord.findMany({
     where: {
       sessionDate: createdAt,
       sessionType: attendanceSession.sessionType,
-      status: { in: ["present", "late"], mode: "insensitive" },
       user: {
         ...excludeSuperAdminUserWhere(),
         OR: [
@@ -945,20 +945,14 @@ async function writeDisciplineSession(formData: FormData, complete: boolean) {
         ],
       },
     },
-    select: { userId: true },
+    select: { userId: true, status: true, communicated: true },
   });
-  const presentUserIds = new Set(presentAttendance.map((record) => record.userId));
-
-  if (presentUserIds.size === 0) {
-    return { ok: false, message: "No eligible members are marked present in the selected attendance session." };
-  }
-
-  if (records.length === 0) {
-    return { ok: false, message: "Add at least one discipline record from the present members." };
-  }
-
-  if (records.some((record) => !presentUserIds.has(Number(record.userId)))) {
-    return { ok: false, message: "Discipline records can only include eligible members marked present in the selected attendance session. Refresh and try again." };
+  const roster = disciplineRoster(attendanceRowsForDiscipline);
+  const submitted = new Set(records.map((record) => Number(record.userId)));
+  if (!records.length || submitted.size !== records.length ||
+      records.some((record) => !roster.has(Number(record.userId))) ||
+      Array.from(roster).some(([id, communicated]) => !communicated && !submitted.has(id))) {
+    return { ok: false, message: "Check the discipline roster and include all members who did not communicate. Refresh and try again." };
   }
 
   try {
@@ -1016,7 +1010,10 @@ async function writeDisciplineSession(formData: FormData, complete: boolean) {
       });
 
       await tx.disciplineRecord.createMany({
-        data: records.map((record) => {
+        data: records.map((input) => {
+          const record = roster.get(Number(input.userId)) === false
+            ? { ...input, ...communicationWarning(input.description) }
+            : input;
           const isGood = record.behaviour === "good";
           return {
             userId: Number(record.userId),

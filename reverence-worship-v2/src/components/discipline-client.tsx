@@ -1,5 +1,6 @@
 "use client";
 
+import { communicationReason, disciplineRoster, extraIssues, saveIssues } from "@/lib/discipline-attendance";
 import { groupDisciplineRecords } from "@/lib/discipline-history";
 import { DisciplineSettingsPanel } from "@/components/discipline-settings-panel";
 
@@ -22,7 +23,6 @@ import {
   importAttendanceCsv,
   importPermissionRequestsCsv,
   rejectPermissionRequest,
-  resolveDisciplineRecord,
   saveDisciplineActionPlan,
   saveDisciplineActionPlanTask,
   saveAttendanceSession,
@@ -105,7 +105,6 @@ type AttendanceDraft = {
   status: string;
   onTime: boolean;
   communicated: boolean;
-  discipline: boolean;
   disciplinePoints: number;
   lateMinutes: number;
   notes: string;
@@ -189,6 +188,8 @@ type DisciplineActionPlan = {
 };
 
 type DisciplineDraft = {
+  communicationIssue?: boolean;
+  issues?: string[];
   userId: number;
   behaviour: "good" | "bad";
   description: string;
@@ -493,7 +494,7 @@ export function DisciplineClient({
       summary.present += Number(isPresent);
       summary.onTime += Number(record.onTime);
       summary.communicated += Number(record.communicated);
-      summary.totalPoints += Number(isPresent) + Number(record.onTime) + Number(record.communicated) + Math.max(0, record.disciplinePoints);
+      summary.totalPoints += Number(isPresent) + Number(record.onTime) + Number(record.communicated);
       summaries.set(key, summary);
     }
 
@@ -563,7 +564,7 @@ export function DisciplineClient({
   }
 
   function totalAttendancePoints(draft: AttendanceDraft) {
-    return Number(draft.present) + Number(draft.onTime) + Number(draft.communicated) + Number(draft.discipline);
+    return Number(draft.present) + Number(draft.onTime) + Number(draft.communicated);
   }
 
   const eligibleAttendanceUsers = users.filter((user) =>
@@ -587,7 +588,7 @@ export function DisciplineClient({
       return;
     }
 
-    const headers = ["No", "Names", "Permission Status", "Points of Presence", "Timeliness", "Communication", "Discipline", "Total Points"];
+    const headers = ["No", "Names", "Permission Status", "Points of Presence", "Timeliness", "Communication", "Total Points"];
     const rows = eligibleAttendanceUsers.map((user, index) => {
       const draft = attendanceDrafts.find((item) => item.userId === user.id);
       const permission = permissionForUser(user.id);
@@ -598,7 +599,6 @@ export function DisciplineClient({
         draft?.present ? 1 : 0,
         draft?.onTime ? 1 : 0,
         draft?.communicated ? 1 : 0,
-        draft?.discipline ? 1 : 0,
         draft ? totalAttendancePoints(draft) : 0,
       ];
     });
@@ -617,8 +617,8 @@ export function DisciplineClient({
   }
 
   function downloadAttendanceTemplate() {
-    const headers = ["Session Date", "Session Name", "Email", "Full Name", "Status", "On Time", "Communicated", "Discipline Points", "Late Minutes", "Notes"];
-    const example = ["17/02/2026", "Sunday Service", "replace-with-user-email@example.com", "Example Member", "Present", "Yes", "Yes", "1", "0", "Example row - replace or delete before import"];
+    const headers = ["Session Date", "Session Name", "Email", "Full Name", "Status", "On Time", "Communicated", "Late Minutes", "Notes"];
+    const example = ["17/02/2026", "Sunday Service", "replace-with-user-email@example.com", "Example Member", "Present", "Yes", "Yes", "0", "Example row - replace or delete before import"];
     const csvCell = (value: string) => `"${value.replaceAll('"', '""')}"`;
     const csv = `\uFEFF${headers.map(csvCell).join(",")}\r\n${example.map(csvCell).join(",")}\r\n`;
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
@@ -688,15 +688,13 @@ export function DisciplineClient({
         const permission = permissions.find((item) => item.userId === user.id && item.startDateValue <= date && item.endDateValue >= date);
         const hasApprovedPermission = permission?.status === "approved";
         const present = record ? ["present", "late"].includes(record.status) : false;
-        const discipline = record ? record.disciplinePoints > 0 : false;
         return {
           userId: user.id,
           present,
           status: present ? "present" : "absent",
           onTime: record?.onTime ?? false,
           communicated: record?.communicated ?? false,
-          discipline,
-          disciplinePoints: discipline ? 1 : 0,
+          disciplinePoints: record?.disciplinePoints ?? 0,
           lateMinutes: record?.lateMinutes ?? 0,
           notes: record?.notes ?? "",
           hasOfficialPermission: hasApprovedPermission,
@@ -728,7 +726,7 @@ export function DisciplineClient({
         attendanceDrafts.map((draft) => ({
           ...draft,
           status: draft.present ? "present" : draft.status === "excused" ? "excused" : "absent",
-          disciplinePoints: draft.discipline ? 1 : 0,
+          disciplinePoints: draft.disciplinePoints,
         })),
       ),
     );
@@ -1078,16 +1076,18 @@ export function DisciplineClient({
   const disciplineAttendanceOptions = completedAttendanceForDate(disciplineDate);
 
   function disciplineDraftsForDate(date: string, title: string, attendanceType: string) {
-    const presentUserIds = new Set(
-      attendanceRecords
-        .filter((record) => record.sessionDate === date && record.sessionType === attendanceType && ["present", "late"].includes(record.status.trim().toLowerCase()))
-        .map((record) => record.userId),
+    const roster = disciplineRoster(
+      attendanceRecords.filter((record) => record.sessionDate === date && record.sessionType === attendanceType),
     );
     const existing = disciplineRecords.filter((record) => record.createdAtValue === date && record.title === title);
     const existingUserIds = new Set(existing.map((record) => record.userId));
     const completed = disciplineSessionStates.some((session) => session.sessionDate === date && session.title === title && session.isCompleted);
-    return users.filter((user) => completed || !attendanceType ? existingUserIds.has(user.id) : presentUserIds.has(user.id) && (user.includeInDiscipline || existingUserIds.has(user.id))).map((user) => {
+    return users.filter((user) => completed || !attendanceType ? existingUserIds.has(user.id) : roster.has(user.id) && (user.includeInDiscipline || existingUserIds.has(user.id))).map((user) => {
       const record = existing.find((item) => item.userId === user.id);
+      if ((!completed && attendanceType && roster.get(user.id) === false) ||
+          (completed && record?.description?.startsWith(communicationReason + " \u2014 "))) {
+        return { userId: user.id, communicationIssue: true, behaviour: "bad" as const, points: 0, description: communicationReason, issues: extraIssues(record?.description) };
+      }
       const isGood = !record || record.type === "positive";
       return {
         userId: user.id,
@@ -1141,7 +1141,7 @@ export function DisciplineClient({
   function setAllDiscipline(behaviour: "good" | "bad") {
     if (disciplineSessionReadOnly) return;
     setDisciplineDrafts((current) =>
-      current.map((draft) => ({
+      current.map((draft) => draft.communicationIssue ? draft : ({
         ...draft,
         behaviour,
         description: behaviour === "good" ? "Good" : "",
@@ -1172,7 +1172,10 @@ export function DisciplineClient({
     formData.set("sessionDate", disciplineDate);
     formData.set("title", disciplineTitle.trim());
     formData.set("attendanceSessionType", disciplineAttendanceType);
-    formData.set("recordsJson", JSON.stringify(disciplineDrafts));
+    formData.set("recordsJson", JSON.stringify(disciplineDrafts.map(({ issues, ...draft }) => ({
+      ...draft,
+      description: draft.communicationIssue ? saveIssues(issues ?? []) : draft.description,
+    }))));
     try {
       const result = await (complete ? completeDisciplineSession(formData) : saveDisciplineSession(formData));
       setMessage(result.message);
@@ -1204,14 +1207,6 @@ export function DisciplineClient({
         if (result.ok) router.refresh();
       },
     });
-  }
-
-  async function resolveBadRecord(record: DisciplineRecord) {
-    const notes = await prompt({ title: "Resolve Discipline Record", message: "Add notes explaining how this record was resolved.", inputLabel: "Resolution notes", inputPlaceholder: "Enter resolution details", confirmLabel: "Resolve Record", required: true });
-    if (notes === null) return;
-    const result = await resolveDisciplineRecord(record.id, notes);
-    setMessage(result.message);
-    if (result.ok) router.refresh();
   }
 
   const actionSummary = {
@@ -1959,7 +1954,6 @@ export function DisciplineClient({
                     <tbody>
                       {disciplineSessions.length ? paginatedDisciplineSessions.map((session) => {
                         const { percent } = session;
-                        const badRecords = session.records.filter((record) => record.type !== "positive");
                         return (
                           <tr key={session.key} className="border-b hover:bg-gray-50">
                             <td className="px-6 py-3 text-sm text-gray-600">{session.dateLabel}</td>
@@ -1981,9 +1975,6 @@ export function DisciplineClient({
                             <td className="px-6 py-3">
                               <div className="flex items-center justify-center gap-2">
                                 <button onClick={() => openDisciplineSession(session.date, session.title)} className="rounded-lg border border-gray-200 px-3 py-2 text-xs text-blue-600 hover:bg-blue-50">View</button>
-                                {badRecords[0] && badRecords[0].status !== "resolved" && (
-                                  <button onClick={() => resolveBadRecord(badRecords[0])} className="rounded-lg bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-700 hover:bg-emerald-100">Resolve</button>
-                                )}
                                 <button onClick={() => removeDisciplineSession(session.date, session.title)} className="rounded-lg border border-red-100 bg-red-50 px-3 py-2 text-red-600 hover:bg-red-100">
                                   <Trash2 className="size-4" />
                                 </button>
@@ -2304,7 +2295,7 @@ export function DisciplineClient({
             <form onSubmit={submitAttendanceImport} className="space-y-4 p-5">
               <div className="rounded-xl border border-blue-100 bg-blue-50 p-4 text-sm text-blue-900">
                 <p className="font-semibold">Expected columns</p>
-                <p className="mt-1 leading-5">Session Date, Session Name, Email, Full Name, Status, On Time, Communicated, Discipline Points, Late Minutes, Notes.</p>
+                <p className="mt-1 leading-5">Session Date, Session Name, Email, Full Name, Status, On Time, Communicated, Late Minutes, Notes.</p>
                 <p className="mt-2 text-xs text-blue-700">
                   Use <strong>DD/MM/YYYY</strong> or <strong>YYYY-MM-DD</strong>. Status can be Present, Absent, or Excused. For a late member, use Present with On Time set to No. <strong>Email is required</strong> and is the only field used to match a user; Full Name is for reference only.
                 </p>
@@ -2592,7 +2583,6 @@ export function DisciplineClient({
                         <th className="px-3 py-3 text-center text-xs font-semibold uppercase text-gray-500">Present</th>
                         <th className="px-3 py-3 text-center text-xs font-semibold uppercase text-gray-500">On Time</th>
                         <th className="px-3 py-3 text-center text-xs font-semibold uppercase text-gray-500">Communicated</th>
-                        <th className="px-3 py-3 text-center text-xs font-semibold uppercase text-gray-500">Discipline</th>
                         <th className="px-3 py-3 text-center text-xs font-semibold uppercase text-gray-500">Total Points</th>
                       </tr>
                     </thead>
@@ -2636,23 +2626,13 @@ export function DisciplineClient({
                             <td className="px-3 py-3 text-center">
                               {sessionReadOnly ? <ReadonlyYesNo value={draft.communicated} /> : <YesNoButton value={draft.communicated} onToggle={() => updateDraft(user.id, { communicated: !draft.communicated })} />}
                             </td>
-                            <td className="px-3 py-3 text-center">
-                              {sessionReadOnly ? (
-                                <ReadonlyYesNo value={draft.discipline} />
-                              ) : (
-                                <YesNoButton
-                                  value={draft.discipline}
-                                  onToggle={() => updateDraft(user.id, { discipline: !draft.discipline, disciplinePoints: !draft.discipline ? 1 : 0 })}
-                                />
-                              )}
-                            </td>
                             <td className="px-3 py-3 text-center text-base font-bold text-black">{totalPoints}</td>
                           </tr>
                         );
                       })}
                       {filteredSessionUsers.length === 0 && (
                         <tr>
-                          <td colSpan={7} className="py-8 text-center text-sm text-gray-500">No users match your search.</td>
+                          <td colSpan={6} className="py-8 text-center text-sm text-gray-500">No users match your search.</td>
                         </tr>
                       )}
                     </tbody>
@@ -2688,11 +2668,10 @@ export function DisciplineClient({
                             </div>
                           )}
                         </div>
-                        <div className="grid grid-cols-4 gap-1 text-sm">
+                        <div className="grid grid-cols-3 gap-1 text-sm">
                           <MobileAttendanceToggle label="Present" value={draft.present} readOnly={sessionReadOnly} onToggle={() => updateDraft(user.id, { present: !draft.present, status: !draft.present ? "present" : "absent" })} />
                           <MobileAttendanceToggle label="Time" value={draft.onTime} readOnly={sessionReadOnly} onToggle={() => updateDraft(user.id, { onTime: !draft.onTime })} />
                           <MobileAttendanceToggle label="Comm." value={draft.communicated} readOnly={sessionReadOnly} onToggle={() => updateDraft(user.id, { communicated: !draft.communicated })} />
-                          <MobileAttendanceToggle label="Disc." value={draft.discipline} readOnly={sessionReadOnly} onToggle={() => updateDraft(user.id, { discipline: !draft.discipline, disciplinePoints: !draft.discipline ? 1 : 0 })} />
                         </div>
                       </div>
                     );
@@ -3070,13 +3049,14 @@ export function DisciplineClient({
                       {filteredDisciplineUsers.length ? filteredDisciplineUsers.map((user) => {
                         const draft = disciplineDrafts.find((item) => item.userId === user.id);
                         if (!draft) return null;
+                        const issues = draft.issues ?? [];
                         return (
                           <tr key={user.id} className="border-b hover:bg-gray-50">
                             <td className="px-2 py-2 font-medium text-gray-800">{user.name}</td>
                             <td className="px-2 py-2 text-center">
                               <select
                                 value={draft.behaviour}
-                                disabled={disciplineSessionReadOnly}
+                                disabled={disciplineSessionReadOnly || draft.communicationIssue}
                                 onChange={(event) => {
                                   const behaviour = event.target.value as "good" | "bad";
                                   updateDisciplineDraft(user.id, {
@@ -3092,13 +3072,42 @@ export function DisciplineClient({
                               </select>
                             </td>
                             <td className="px-2 py-2">
-                              <input
-                                value={draft.description}
-                                onChange={(event) => updateDisciplineDraft(user.id, { description: event.target.value })}
-                                readOnly={disciplineSessionReadOnly || draft.behaviour === "good"}
-                                placeholder={draft.behaviour === "good" ? "Good" : "Enter description..."}
-                                className={`w-full rounded border border-gray-300 px-2 py-1 text-sm ${disciplineSessionReadOnly || draft.behaviour === "good" ? "bg-gray-100 text-gray-500" : ""}`}
-                              />
+                              <div className="flex items-center gap-1">
+                                <input
+                                  aria-label={`Discipline description for ${user.name}`}
+                                  value={draft.description}
+                                  onChange={(event) => updateDisciplineDraft(user.id, { description: event.target.value })}
+                                  readOnly={disciplineSessionReadOnly || draft.communicationIssue || draft.behaviour === "good"}
+                                  placeholder="Enter description..."
+                                  className="min-w-0 flex-1 rounded border border-gray-300 px-2 py-1 text-sm read-only:bg-gray-100 read-only:text-gray-500"
+                                />
+                                {draft.communicationIssue && !disciplineSessionReadOnly && (
+                                  <button type="button" title="Add another issue" aria-label={`Add another issue for ${user.name}`}
+                                    className="rounded p-1 text-red-600 hover:bg-red-50"
+                                    onClick={() => updateDisciplineDraft(user.id, { issues: [...issues, ""] })}>
+                                    <Plus className="size-5" />
+                                  </button>
+                                )}
+                              </div>
+                              {issues.map((issue, index) => (
+                                <div key={index} className="mt-1 flex items-center gap-1">
+                                  <input
+                                    aria-label={`Additional issue ${index + 1} for ${user.name}`}
+                                    readOnly={disciplineSessionReadOnly}
+                                    value={issue}
+                                    placeholder="Enter another issue..."
+                                    onChange={(event) => updateDisciplineDraft(user.id, {
+                                      issues: issues.map((value, i) => i === index ? event.target.value : value),
+                                    })}
+                                    className="min-w-0 flex-1 rounded border border-gray-300 px-2 py-1 text-sm"
+                                  />
+                                  {!disciplineSessionReadOnly && <button type="button" aria-label={`Remove issue ${index + 1} for ${user.name}`}
+                                    className="rounded p-1 text-gray-500 hover:bg-gray-100"
+                                    onClick={() => updateDisciplineDraft(user.id, { issues: issues.filter((_, i) => i !== index) })}>
+                                    <X className="size-5" />
+                                  </button>}
+                                </div>
+                              ))}
                             </td>
                             <td className="px-2 py-2 text-center">
                               <span className={`font-semibold ${draft.behaviour === "good" ? "text-green-600" : "text-red-600"}`}>{draft.points}</span>
@@ -3107,7 +3116,7 @@ export function DisciplineClient({
                         );
                       }) : (
                         <tr>
-                          <td colSpan={4} className="py-8 text-center text-gray-400">No members marked Present in Attendance for this date</td>
+                          <td colSpan={4} className="py-8 text-center text-gray-400">No eligible members for this attendance session</td>
                         </tr>
                       )}
                     </tbody>
