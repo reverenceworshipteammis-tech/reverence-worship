@@ -255,13 +255,19 @@ function DisciplineHistory({ data, busy, onSave }: Pick<Props, "busy" | "onSave"
             </div>
             {open && (
               <div className="divide-y divide-slate-100 border-t border-slate-200 px-3.5">
-                {session.records.map((item) => (
+                {[...session.records].sort((a, b) =>
+                  a.user_name.trim().localeCompare(b.user_name.trim(), "en", { sensitivity: "base" })
+                ).map((item) => (
                   <div key={item.id} className="py-3">
                     <div className="flex items-center justify-between gap-2">
                       <b className="min-w-0 flex-1 text-sm wrap-anywhere">{item.user_name}</b>
-                      <span className="text-xs font-semibold text-slate-600">{item.status === "resolved" ? "Resolved" : item.type === "positive" ? "Good" : "Open"}</span>
+                      <span className="max-w-[48%] text-right text-xs font-semibold whitespace-pre-line text-slate-600 wrap-anywhere">
+                        {item.status === "resolved" ? "Resolved" : item.type === "positive" ? "Good" : item.description?.trim() || "No reason recorded"}
+                      </span>
                     </div>
-                    {item.description && item.description !== "Good" && <p className="mt-1 text-xs text-slate-600 wrap-anywhere">{item.description}</p>}
+                    {(item.status === "resolved" || item.type === "positive") && item.description && item.description !== "Good" && (
+                      <p className="mt-1 text-xs text-slate-600 wrap-anywhere">{item.description}</p>
+                    )}
                   </div>
                 ))}
               </div>
